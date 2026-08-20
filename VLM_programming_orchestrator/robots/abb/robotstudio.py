@@ -277,7 +277,7 @@ class RobotStudioAutomation:
             return True
 
         try:
-            # self.change_tab(RobotStudioTabs.SIMULATION)
+            #self.change_tab(RobotStudioTabs.SIMULATION)
             stop_btn = self.main_window.child_window(
                 title="CmdBarCtl_SimulationStop", control_type="Button")
             stop_btn.set_focus()
