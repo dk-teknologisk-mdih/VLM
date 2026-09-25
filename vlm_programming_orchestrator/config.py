@@ -30,12 +30,6 @@ class Config:
     robot_type: str = "ABB"
     code_language: str = "Rapid"
 
-<<<<<<< HEAD
-    # ----- Swappable backends (see robots/, llm/, vision/ registries) -----
-    llm_backend: str = "claude_proxy"
-    vision_backend: str = "gemini_realsense"
-
-=======
     # ----- Swappable backends (see robots/, llm/, vision/, tasks/ registries) -----
     llm_backend: str = "claude_proxy"
     vision_backend: str = "gemini_realsense"
@@ -52,7 +46,6 @@ class Config:
     vlm_prompt_file: Optional[Path] = None
     llm_prompt_file: Optional[Path] = None
 
->>>>>>> d50a9b3 (renamed folder to  lowercase "vla_programming_orchestrator")
     # ----- RAG-accessible filenames (referenced by name only, not read) -----
     task_description_file: str = "ABB_task_description_VLM.txt"
     best_practices_file: str = "ABB_Best_Practices.txt"
@@ -115,11 +108,9 @@ class Config:
     # which correspond to the display numbers in Windows Settings, so values
     # like "DISPLAY3" or just "3" both work. None falls back to the
     # VLM_GUI_DISPLAY env var, then the primary monitor.
-<<<<<<< HEAD
-    display_name: Optional[str] = "DISPLAY2"
-=======
-    display_name: Optional[str] = "XWAYLAND0"
->>>>>>> d50a9b3 (renamed folder to  lowercase "vla_programming_orchestrator")
+
+    display_name: Optional[str] = "DISPLAY1"
+
 
     # ----- Continuous loop -----
     cycle_delay_seconds: float = 2.0
