@@ -26,7 +26,7 @@ def _build_docker_cmd(script: Path, image: str, robot: str, timeout: int) -> lis
         "source /ursim/version.sh && "
         'MVER="${VERSION%.*}" && '
         f"ln -sf /ursim/.urcontrol/urcontrol.conf.{robot} /ursim/.urcontrol/urcontrol.conf 2>/dev/null && "
-        f"timeout {timeout} /ursim/URControl -s /tmp/validate.script -r -m \"$MVER\" 2>&1; "
+        f"timeout {timeout} /ursim/URControl -s /tmp/validate.script -r -m \"$MVER\" -d 1 2>&1; "
         "exit 0"
     )
     return [
