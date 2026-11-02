@@ -343,7 +343,7 @@ class GeminiRoboticsDetector:
             })
 
         # Configure thinking budget
-        thinking_budget = -1 if use_thinking else 0
+        thinking_budget = "low" if use_thinking else "off"
 
         # Build the request payload
         payload = {
@@ -352,7 +352,7 @@ class GeminiRoboticsDetector:
             }],
             "generationConfig": {
                 "temperature": temperature,
-                "thinkingConfig": {"thinkingBudget": thinking_budget},
+                "thinkingConfig": {"thinking_level": thinking_budget},
             },
         }
 
