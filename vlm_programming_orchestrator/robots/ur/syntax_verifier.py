@@ -44,11 +44,18 @@ class UrscriptSyntaxVerifier:
             return False
 
     def verify(self, code: str) -> tuple[bool, str]:
-        """Write `code` to a temp .script file and validate it via URControl."""
+        """Wrap `code` in a function, then validate it via URControl."""
+        script_lines = ["def func():"]
+        script_lines.extend(
+            f"    {line}" if line.strip() else ""
+            for line in code.splitlines()
+        )
+        script_lines.append("end")
+
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".script", delete=False, encoding="utf-8"
         ) as tmp:
-            tmp.write(code)
+            tmp.write("\n".join(script_lines) + "\n")
             tmp_path = Path(tmp.name)
 
         try:
@@ -57,6 +64,7 @@ class UrscriptSyntaxVerifier:
                 image=self.config.ur_validate_image,
                 robot=self.config.ur_validate_robot_model,
                 timeout=self.config.ur_validate_timeout,
+                verbose=True,
             )
         finally:
             tmp_path.unlink(missing_ok=True)
