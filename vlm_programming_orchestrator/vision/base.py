@@ -12,10 +12,13 @@ class ObjectDetector(Protocol):
         ...
 
     def detect_objects(self, img, prompt, temperature: float = 0.5,
-                       use_thinking: bool = False, save_path=None):
-        """Returns parsed point/label detections for the given prompt."""
+                       use_thinking: bool = False, save_path=None,
+                       additional_images=None):
+        """Returns detections using img followed by any additional_images."""
         ...
 
-    def draw_points_on_image(self, image, points_data, output_path=None):
+    def draw_points_on_image(
+        self, image, points_data, output_path=None, show_order=False
+    ):
         """Annotates and optionally saves an image with detected points."""
         ...

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import os
 import re
 import time
@@ -318,7 +319,8 @@ class GeminiRoboticsDetector:
             return os.path.join(output_dir, os.path.basename(filepath))
         return output_dir
 
-    def detect_objects(self, img, prompt, temperature=0.5, use_thinking=False, save_path=None):
+    def detect_objects(self, img, prompt, temperature=0.5, use_thinking=True,
+                       save_path=None, additional_images=None):
         """
         Detect objects in an image using a custom prompt via the proxy.
 
@@ -328,12 +330,17 @@ class GeminiRoboticsDetector:
             temperature (float): Model temperature (0.0-1.0)
             use_thinking (bool): Enable thinking mode for complex reasoning
             save_path (str, optional): Path to save raw response
+            additional_images (list, optional): Images appended after img, in order
 
         Returns:
             list or dict: Parsed response data
         """
-        # Load and encode image
-        image_base64, mime_type, _pil_img = self._load_image_as_base64(img)
+        image_parts = []
+        for source_image in [img, *(additional_images or [])]:
+            image_base64, mime_type, _pil_img = self._load_image_as_base64(source_image)
+            image_parts.append({
+                "inlineData": {"mimeType": mime_type, "data": image_base64},
+            })
 
         # Configure thinking budget
         thinking_budget = -1 if use_thinking else 0
@@ -341,15 +348,7 @@ class GeminiRoboticsDetector:
         # Build the request payload
         payload = {
             "contents": [{
-                "parts": [
-                    {
-                        "inlineData": {
-                            "mimeType": mime_type,
-                            "data": image_base64,
-                        },
-                    },
-                    {"text": prompt},
-                ],
+                "parts": [*image_parts, {"text": prompt}],
             }],
             "generationConfig": {
                 "temperature": temperature,
@@ -433,7 +432,7 @@ class GeminiRoboticsDetector:
 
         return bbox
 
-    def draw_points_on_image(self, image, points_data, output_path=None):
+    def draw_points_on_image(self, image, points_data, output_path=None, show_order=False):
         """Draw detected points on the image."""
         img = image.copy()
         if isinstance(img, str):
@@ -475,12 +474,49 @@ class GeminiRoboticsDetector:
                     return label_color_map[key]
             return "gray"
 
+        if show_order:
+            pixel_points = [
+                (
+                    int(point_info["point"][1] / 1000.0 * width),
+                    int(point_info["point"][0] / 1000.0 * height),
+                )
+                for point_info in points_data
+                if "point" in point_info and "label" in point_info
+            ]
+            for start, end in zip(pixel_points, pixel_points[1:]):
+                delta_x = end[0] - start[0]
+                delta_y = end[1] - start[1]
+                distance = math.hypot(delta_x, delta_y)
+                if distance == 0:
+                    continue
+
+                direction_x = delta_x / distance
+                direction_y = delta_y / distance
+                head_length = min(14, distance * 0.45)
+                head_width = min(7, distance * 0.25)
+                base_x = end[0] - direction_x * head_length
+                base_y = end[1] - direction_y * head_length
+                side_x = -direction_y * head_width
+                side_y = direction_x * head_width
+                draw.line((start, end), fill="white", width=6)
+                draw.line((start, end), fill="green", width=3)
+                draw.polygon(
+                    (
+                        end,
+                        (base_x + side_x, base_y + side_y),
+                        (base_x - side_x, base_y - side_y),
+                    ),
+                    fill="green",
+                    outline="white",
+                )
+
         occupied_rects = []
 
-        for _, point_info in enumerate(points_data):
+        for visit_index, point_info in enumerate(points_data, start=1):
             if "point" in point_info and "label" in point_info:
                 y_norm, x_norm = point_info["point"][:2]
                 label = point_info["label"]
+                display_label = f"{visit_index}. {label}" if show_order else label
 
                 abs_x = int(x_norm / 1000.0 * width)
                 abs_y = int(y_norm / 1000.0 * height)
@@ -498,7 +534,7 @@ class GeminiRoboticsDetector:
                 label_pos_y = abs_y - point_radius - 5 if abs_y > 20 else abs_y + point_radius + 5
 
                 initial_bbox = draw.textbbox(
-                    (label_pos_x, label_pos_y), label, font=font)
+                    (label_pos_x, label_pos_y), display_label, font=font)
                 final_bbox = self._find_non_overlapping_position(
                     initial_bbox, occupied_rects)
 
@@ -508,7 +544,7 @@ class GeminiRoboticsDetector:
                 draw.rectangle(final_bbox, fill="white",
                                outline=color, width=2)
                 draw.text((final_label_pos_x, final_label_pos_y),
-                          label, fill=color, font=font)
+                          display_label, fill=color, font=font)
 
                 occupied_rects.append(final_bbox)
 

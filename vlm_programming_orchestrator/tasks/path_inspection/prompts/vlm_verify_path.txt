@@ -1,5 +1,11 @@
-Verify the proposed inspection waypoints against the attached original image.
-Independently inspect the image; do not assume the previous detection is correct.
+Verify the proposed inspection waypoints using the two attached images:
+Image 1 is the original, unannotated image and is the visual source of truth.
+Image 2 is the same image with the current proposed waypoints and labels overlaid.
+Both images have identical dimensions; the YAML coordinates refer to both.
+Use the overlay to locate candidates, then check the original for unobstructed
+details and missing locations. Markers and labels are proposals, not evidence
+that a location is correct. Independently inspect the original image; do not
+assume the previous detection is correct. Do not treat overlays as object features.
 
 Original detection criteria (including the target object):
 {detection_criteria}

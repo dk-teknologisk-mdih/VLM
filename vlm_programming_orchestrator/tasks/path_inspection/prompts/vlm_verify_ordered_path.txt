@@ -1,0 +1,39 @@
+Check whether the ENTIRE proposed inspection path follows the visible target
+structure without crossing open air.
+
+Image 1 is the original image and the source of truth.
+Image 2 is the same image with numbered visits and arrows between consecutive
+visits. Markers, labels, and arrows are proposals, NOT evidence of structure.
+Use the original to inspect details obscured by the overlay.
+
+Original detection criteria (including the target object):
+{detection_criteria}
+
+Ordered visits in normalized [y, x] coordinates, 0-1000:
+{visits_yaml}
+
+Inspect every straight move from visit N to visit N+1 along its ENTIRE length,
+not merely its endpoints. Both endpoints can lie on tubes while the intervening
+move crosses an open triangle or cuts across a bend. Reject any move that leaves
+the visible target structure, shortcuts through open air, or cannot be confirmed
+because the structure is ambiguous or occluded. Do not infer hidden tubes.
+For a bike frame, every move must follow a visible frame tube. Use the supplied
+target criteria for other objects. Repeated visits and backtracking along visible
+structure are allowed. Inspect only consecutive moves; do not add a closing move.
+Do not change the waypoints or their order. Visit numbers identify positions in
+the ordered list, including repeated visits, not unique physical waypoint IDs.
+
+Return only a YAML mapping with exactly these fields:
+accepted: false
+reason: "Explain the overall decision"
+issues:
+  - from_visit: 1
+    to_visit: 2
+    reason: "Describe the off-frame move and which endpoint, bend, or missing point needs attention"
+
+Use an actual YAML boolean for accepted. Set accepted: true only when EVERY
+move is visibly supported by the target structure and no corrections are needed;
+return issues: [] in that case. Otherwise set accepted: false and list all
+problem moves. Each issue must use consecutive integer visit numbers from the
+submitted list (to_visit = from_visit + 1) and a nonempty reason. Do not include
+markdown fences or text outside the YAML mapping.
