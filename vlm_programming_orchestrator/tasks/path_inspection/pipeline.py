@@ -59,7 +59,10 @@ def _validate_waypoints(waypoints):
             raise ValueError(f"Waypoint {index} must have a nonempty string label")
 
 
-def verify_inspection_waypoints(detector, image, waypoints, detect_prompt, max_attempts=3):
+def verify_inspection_waypoints(
+    detector, image, waypoints, detect_prompt, max_attempts=3,
+    *, artifact_prefix="1_inspection_path",
+):
     """Review the latest valid 2D waypoints until accepted, or fail closed."""
     _validate_attempt_limit(max_attempts)
     try:
@@ -69,8 +72,8 @@ def verify_inspection_waypoints(detector, image, waypoints, detect_prompt, max_a
 
     prompt_path = os.path.join(_PROMPTS_DIR, "vlm_verify_path.txt")
     feedback = "None; this is the first verification attempt."
-    detector.draw_points_on_image(
-        image, waypoints, output_path="1_inspection_path.png")
+    annotated_image = detector.draw_points_on_image(
+        image, waypoints, output_path=f"{artifact_prefix}.png")
     for attempt in range(1, max_attempts + 1):
         prompt = load_prompt_template(
             prompt_path,
@@ -81,7 +84,8 @@ def verify_inspection_waypoints(detector, image, waypoints, detect_prompt, max_a
         logger.info("Verifying inspection waypoints: attempt %s/%s", attempt, max_attempts)
         response = detector.detect_objects(
             image, prompt,
-            save_path=f"1_inspection_path_verification_{attempt}.yaml",
+            save_path=f"{artifact_prefix}_verification_{attempt}.yaml",
+            additional_images=[annotated_image],
         )
         path_accepted = False
         try:
@@ -108,9 +112,9 @@ def verify_inspection_waypoints(detector, image, waypoints, detect_prompt, max_a
 
         detector.draw_points_on_image(
             image, waypoints,
-            output_path=f"1_inspection_path_verification_{attempt}.png")
-        detector.draw_points_on_image(
-            image, waypoints, output_path="1_inspection_path.png")
+            output_path=f"{artifact_prefix}_verification_{attempt}.png")
+        annotated_image = detector.draw_points_on_image(
+            image, waypoints, output_path=f"{artifact_prefix}.png")
         if path_accepted:
             logger.info("Inspection waypoints accepted on verification attempt %s", attempt)
             return waypoints
@@ -120,7 +124,10 @@ def verify_inspection_waypoints(detector, image, waypoints, detect_prompt, max_a
         f"attempt(s). Last feedback: {feedback}")
 
 
-def order_inspection_waypoints(detector, image, waypoints, detect_prompt):
+def order_inspection_waypoints(
+    detector, image, waypoints, detect_prompt,
+    *, artifact_prefix="1_inspection_path",
+):
     """Ask the VLM for a tube-covering order; validate without calculating a route."""
     try:
         _validate_waypoints(waypoints)
@@ -138,7 +145,7 @@ def order_inspection_waypoints(detector, image, waypoints, detect_prompt):
     )
     logger.info("Requesting a VLM tube-following inspection order")
     response = detector.detect_objects(
-        image, prompt, save_path="1_inspection_path_ordering.yaml")
+        image, prompt, save_path=f"{artifact_prefix}_ordering.yaml")
     try:
         if not isinstance(response, dict):
             raise ValueError("Ordering response must be a YAML mapping")
@@ -194,6 +201,64 @@ def order_inspection_waypoints(detector, image, waypoints, detect_prompt):
     return [deepcopy(waypoints[point_id - 1]) for point_id in order]
 
 
+def verify_ordered_inspection_path(
+    detector, image, waypoints, detect_prompt, cycle=1,
+):
+    """Review every arrow against the source image; return feedback and overlay."""
+    _validate_waypoints(waypoints)
+    visits = [
+        {"visit": index, "point": waypoint["point"], "label": waypoint["label"]}
+        for index, waypoint in enumerate(waypoints, start=1)
+    ]
+    route_yaml = yaml.safe_dump(visits, sort_keys=False)
+    artifact = f"1_inspection_path_route_verification_{cycle}"
+    overlay = detector.draw_points_on_image(
+        image, waypoints, output_path=f"{artifact}.png", show_order=True)
+    prompt = load_prompt_template(
+        os.path.join(_PROMPTS_DIR, "vlm_verify_ordered_path.txt"),
+        detection_criteria=detect_prompt,
+        visits_yaml=route_yaml,
+    )
+    response = detector.detect_objects(
+        image, prompt, save_path=f"{artifact}.yaml", additional_images=[overlay])
+    try:
+        if not isinstance(response, dict):
+            raise ValueError("Route review must be a YAML mapping")
+        accepted = response.get("accepted")
+        if type(accepted) is not bool:
+            raise ValueError("accepted must be a YAML boolean (true or false)")
+        reason = response.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason must be a nonempty string")
+        issues = response.get("issues")
+        if not isinstance(issues, list):
+            raise ValueError("issues must be a list")
+        if accepted != (not issues):
+            raise ValueError("Acceptance requires no issues; rejection requires problem moves")
+        for issue in issues:
+            if not isinstance(issue, dict):
+                raise ValueError("Each issue must be a mapping")
+            start = issue.get("from_visit")
+            end = issue.get("to_visit")
+            if (
+                type(start) is not int or type(end) is not int
+                or not 1 <= start < len(visits) or end != start + 1
+            ):
+                raise ValueError("Issue visits must identify a valid consecutive move")
+            if not isinstance(issue.get("reason"), str) or not issue["reason"].strip():
+                raise ValueError("Each issue must have a nonempty reason")
+    except ValueError as error:
+        accepted = False
+        feedback = f"Invalid visual route review: {error}. No route approval was obtained."
+    else:
+        feedback = yaml.safe_dump(
+            {"reason": reason, "issues": issues}, sort_keys=False)
+
+    logger.info("Visual route review cycle %s: accepted=%s; %s", cycle, accepted, feedback)
+    feedback = f"Previous ordered visits ([y, x], 0-1000):\n{route_yaml}\nReview:\n{feedback}"
+    return accepted, feedback, overlay
+
+
 def plan_inspection_path(
     api_key,
     base_url,
@@ -218,14 +283,16 @@ def plan_inspection_path(
             VLM detection prompt template.
         image_path (str or Path, optional): Image sent to the VLM instead of
             the color image captured from RealSense.
-        vlm_verification_max_attempts (int): Maximum review calls after detection.
+        vlm_verification_max_attempts (int): Maximum generation cycles, and maximum
+            waypoint review calls within each cycle. Visual route rejection
+            restarts detection with feedback on the same source image.
 
     Returns:
         dict or None: Contains `plan_data` (ordered 3D waypoints), `detections`,
         and `target_object`; None if no waypoints were detected.
 
     Raises:
-        WaypointVerificationError: The detected waypoints were not accepted.
+        WaypointVerificationError: The waypoints or arrow path were not accepted.
         WaypointOrderingError: The VLM did not provide a valid tube traversal.
     """
     _validate_attempt_limit(vlm_verification_max_attempts)
@@ -261,19 +328,55 @@ def plan_inspection_path(
     detect_prompt = load_prompt_template(
         prompt_path, target_object=target_object)
 
-    waypoints_pixel = detector.detect_objects(
-        image, detect_prompt, save_path="1_inspection_path_initial.yaml")
-    if not waypoints_pixel:
-        print(f"Warning: could not detect any waypoints for {target_object}")
-        return None
+    feedback = ""
+    rejected_overlay = None
+    for cycle in range(1, vlm_verification_max_attempts + 1):
+        artifact_prefix = (
+            "1_inspection_path" if cycle == 1 else f"1_inspection_path_cycle_{cycle}")
+        generation_prompt = detect_prompt
+        image_kwargs = {}
+        if feedback:
+            generation_prompt += (
+                "\n\nThe previous ordered path was NOT approved. Image 2 shows that "
+                "rejected path; it is context, not structural evidence.\n"
+                f"{feedback}\n"
+                "Return to waypoint generation using the original image and criteria. "
+                "Pay attention to the identified points and moves; correct misplaced "
+                "points and add missing bend or junction points where needed to stay "
+                "on visible structure. Regenerate the COMPLETE waypoint list in the "
+                "original detection schema, not an order or a review mapping. "
+                "It will be independently reviewed and reordered.")
+            image_kwargs["additional_images"] = [rejected_overlay]
+        logger.info("Generating inspection waypoints: cycle %s/%s",
+                    cycle, vlm_verification_max_attempts)
+        waypoints_pixel = detector.detect_objects(
+            image, generation_prompt, save_path=f"{artifact_prefix}_initial.yaml",
+            **image_kwargs)
+        if not waypoints_pixel:
+            if cycle == 1:
+                print(f"Warning: could not detect any waypoints for {target_object}")
+                return None
+            feedback += "\nRegeneration returned no waypoints; provide a complete nonempty list."
+            continue
 
-    waypoints_pixel = verify_inspection_waypoints(
-        detector, image, waypoints_pixel, detect_prompt,
-        max_attempts=vlm_verification_max_attempts)
-    waypoints_pixel = order_inspection_waypoints(
-        detector, image, waypoints_pixel, detect_prompt)
+        waypoints_pixel = verify_inspection_waypoints(
+            detector, image, waypoints_pixel, detect_prompt,
+            max_attempts=vlm_verification_max_attempts, artifact_prefix=artifact_prefix)
+        waypoints_pixel = order_inspection_waypoints(
+            detector, image, waypoints_pixel, detect_prompt, artifact_prefix=artifact_prefix)
+        accepted, feedback, rejected_overlay = verify_ordered_inspection_path(
+            detector, image, waypoints_pixel, detect_prompt, cycle=cycle)
+        if accepted:
+            break
+        logger.warning("Inspection route rejected; regenerating waypoints. %s", feedback)
+    else:
+        raise WaypointVerificationError(
+            f"Inspection arrow path was not accepted after {vlm_verification_max_attempts} "
+            f"generation cycle(s). Last feedback: {feedback}")
+
     detector.draw_points_on_image(
-        image, waypoints_pixel, output_path="1_inspection_path.png")
+        image, waypoints_pixel, output_path="1_inspection_path.png",
+        show_order=True)
     os.makedirs("VLM_output", exist_ok=True)
     with open("VLM_output/1_inspection_path_pixel.yaml", "w", encoding="utf-8") as output:
         yaml.safe_dump(waypoints_pixel, output, sort_keys=False)
