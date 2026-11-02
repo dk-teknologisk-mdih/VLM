@@ -112,6 +112,10 @@ class RobotMessageListener:
         with self._lock:
             return list(self._errors)
 
+    def is_healthy(self) -> bool:
+        return (self._sock is not None and self._thread is not None
+                and self._thread.is_alive() and not self._stop_event.is_set())
+
     def _run(self) -> None:
         sock = self._sock
         while sock is not None and not self._stop_event.is_set():
