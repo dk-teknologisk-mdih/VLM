@@ -1,126 +1,65 @@
-def inspection_program():
-  # ---------------------------------------------------------------
-  # T_base_cam as a URScript pose p[x, y, z, rx, ry, rz]
-  #   Translation from column-3 of the 4x4 matrix.
-  #   Orientation: axis-angle derived from the 3x3 rotation block.
-  # ---------------------------------------------------------------
-  T_base_cam = p[0.26133171757465096, -0.21193715811891062, 0.32093135558712477, -1.534970, 0.016031, 0.032626]
-  accel = 0.5
-  vel   = 0.1
+# =====================================================================
+# Camera-guided tube inspection on a UR arm.
+# - Transforms each camera-frame waypoint into the robot base frame.
+# - Moves linearly (movel) to each waypoint and stops (no blending).
+# - Pauses ~1 s at every waypoint for sensor capture.
+# - TCP Z-axis is held aligned with the robot base Y-axis throughout.
+# =====================================================================
 
-  # -- Waypoint  1 : endpoint: top of head tube  (movej for safe initial approach) --
-  target = pose_trans(T_base_cam, p[0.2885435898603318, -0.3586976932089486, 0.99, 0, 0, 0])
-  movej(target, a=1.0, v=0.5, t=0, r=0)
-  sleep(1.0)
+# ---- Global constants ----
 
-  # -- Waypoint  2 : joint: head tube / top tube --
-  target = pose_trans(T_base_cam, p[0.2912755933876787, -0.2926188230296982, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
+# Camera-to-base transform T_base_cam (from supplied 4x4 matrix in meters).
+# The rotation vector below is the axis-angle representation of the
+# supplied 3x3 rotation sub-matrix.
+global T_base_cam = p[0.26133171757465096, -0.21193715811891062, 0.32093135558712477, -1.535393, 0.016038, 0.032631]
 
-  # -- Waypoint  3 : joint: head tube / down tube --
-  target = pose_trans(T_base_cam, p[0.3322556462978813, -0.2265399528504478, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
+# Fixed TCP orientation for inspection:
+# A rotation of -pi/2 about the base X-axis makes
+#   TCP X = base X, TCP Y = -base Z, TCP Z = base Y.
+# This satisfies "TCP Z aligned with base Y".
+global tcp_rx = -1.5707963267948966
+global tcp_ry = 0.0
+global tcp_rz = 0.0
 
-  # -- Waypoint  4 : endpoint: bottom of head tube --
-  target = pose_trans(T_base_cam, p[0.33908565511624833, -0.20809933791670351, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
+# Linear motion parameters (conservative, suitable for inspection).
+global a_lin  = 0.5    # m/s^2
+global v_lin  = 0.1    # m/s
+global dwell_s = 1.0   # seconds to pause at each waypoint
 
-  # -- Waypoint  5 : joint: head tube / down tube (retrace) --
-  target = pose_trans(T_base_cam, p[0.3322556462978813, -0.2265399528504478, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
+# ---- Helper functions (all defined at top level) ----
 
-  # -- Waypoint  6 : midpoint: down tube --
-  target = pose_trans(T_base_cam, p[0.12462337821952138, -0.0421338035130048, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint  7 : joint: seat tube / down tube / chain stays --
-  target = pose_trans(T_base_cam, p[-0.08437489162251179, 0.14534578164672884, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint  8 : midpoint: chain stay --
-  target = pose_trans(T_base_cam, p[-0.36030724788454266, 0.1368938331354295, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint  9 : endpoint: rear axle dropout --
-  target = pose_trans(T_base_cam, p[-0.53105746834372, 0.08541378311205991, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 10 : midpoint: seat stay --
-  target = pose_trans(T_base_cam, p[-0.38489527963066417, -0.05058575202430429, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 11 : joint: seat stays / seat tube --
-  target = pose_trans(T_base_cam, p[-0.25239310855434244, -0.20041574836097673, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 12 : midpoint: upper seat tube --
-  target = pose_trans(T_base_cam, p[-0.22917107857189425, -0.2542008752510643, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 13 : endpoint: seat post insertion --
-  target = pose_trans(T_base_cam, p[-0.20594904858944618, -0.3064492842300064, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 14 : midpoint: upper seat tube (retrace) --
-  target = pose_trans(T_base_cam, p[-0.22917107857189425, -0.2542008752510643, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 15 : joint: seat stays / seat tube (retrace) --
-  target = pose_trans(T_base_cam, p[-0.25239310855434244, -0.20041574836097673, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 16 : midpoint: mid seat tube --
-  target = pose_trans(T_base_cam, p[-0.18955702742536515, -0.11512790429240936, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 17 : joint: top tube / seat tube --
-  target = pose_trans(T_base_cam, p[-0.12535494453271437, -0.02984006022384196, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 18 : midpoint: lower seat tube --
-  target = pose_trans(T_base_cam, p[-0.11032892513230683, 0.045459117422280655, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 19 : joint: seat tube / down tube / chain stays (retrace) --
-  target = pose_trans(T_base_cam, p[-0.08437489162251179, 0.14534578164672884, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 20 : midpoint: lower seat tube (retrace) --
-  target = pose_trans(T_base_cam, p[-0.11032892513230683, 0.045459117422280655, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 21 : joint: top tube / seat tube (retrace) --
-  target = pose_trans(T_base_cam, p[-0.12535494453271437, -0.02984006022384196, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 22 : midpoint: top tube --
-  target = pose_trans(T_base_cam, p[0.09320533765503279, -0.15892436476005206, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
-
-  # -- Waypoint 23 : joint: head tube / top tube --
-  target = pose_trans(T_base_cam, p[0.2912755933876787, -0.2926188230296982, 0.99, 0, 0, 0])
-  movel(target, a=accel, v=vel, t=0, r=0)
-  sleep(1.0)
+# Transform a camera-frame point (meters) into the base frame and move
+# the TCP there with the fixed inspection orientation. Stops fully at
+# the waypoint (no blend radius) and dwells for sensor capture.
+def visit_waypoint(px_cam, py_cam, pz_cam):
+  p_cam  = p[px_cam, py_cam, pz_cam, 0.0, 0.0, 0.0]
+  p_base = pose_trans(T_base_cam, p_cam)
+  target = p[p_base[0], p_base[1], p_base[2], tcp_rx, tcp_ry, tcp_rz]
+  movel(target, a=a_lin, v=v_lin)
+  sleep(dwell_s)
 end
-inspection_program()
+
+# ---- Main inspection routine ----
+# Waypoints are visited in the exact supplied order, including every
+# intentional retrace. No reordering, deduplication, or blending.
+
+def inspect_object():
+  visit_waypoint( 0.4590878214751417,   0.27513902828130987, 0.95)  # endpoint: fork
+  visit_waypoint( 0.3070338877813934,  -0.0979419312578688,  0.95)  # endpoint: head tube
+  visit_waypoint( 0.2899933607295079,  -0.15176586415581353, 0.95)  # joint: down tube / head tube
+  visit_waypoint(-0.12029009828896833,  0.27513902828130987, 0.95)  # joint: seat tube / chain stay / down tube
+  visit_waypoint(-0.555478942998662,    0.18592401621759327, 0.95)  # joint: seat stay / chain stay
+  visit_waypoint(-0.21991164105383793, -0.1554524349022481,  0.95)  # joint: seat stay / seat tube
+  visit_waypoint(-0.22908730946639172, -0.20632711120304517, 0.95)  # endpoint: seat tube
+  visit_waypoint(-0.21991164105383793, -0.1554524349022481,  0.95)  # joint: seat stay / seat tube
+  visit_waypoint(-0.16092520125884935,  0.05247015519666171, 0.95)  # joint: top tube / seat tube
+  visit_waypoint(-0.12029009828896833,  0.27513902828130987, 0.95)  # joint: seat tube / chain stay / down tube
+  visit_waypoint(-0.16092520125884935,  0.05247015519666171, 0.95)  # joint: top tube / seat tube
+  visit_waypoint( 0.2690204043579563,  -0.20927636780019285, 0.95)  # joint: top tube / head tube
+  visit_waypoint( 0.2572231163989587,  -0.2542525309066946,  0.95)  # endpoint: head tube
+  visit_waypoint( 0.2690204043579563,  -0.20927636780019285, 0.95)  # joint: top tube / head tube
+  visit_waypoint( 0.2899933607295079,  -0.15176586415581353, 0.95)  # joint: down tube / head tube
+end
+
+# ---- Program entry point ----
+inspect_object()
