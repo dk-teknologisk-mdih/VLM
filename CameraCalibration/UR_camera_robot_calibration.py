@@ -71,14 +71,21 @@ def start_camera(resolution=(1280, 720)):
     config = rs.config()
     config.enable_stream(rs.stream.color, resolution[0], resolution[1], rs.format.bgr8, 30)
     profile = pipeline.start(config)
-    intr = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
-    intrinsics = {
-        "width": intr.width, "height": intr.height,
-        "fx": intr.fx, "fy": intr.fy, "ppx": intr.ppx, "ppy": intr.ppy,
-        "model": str(intr.model), "coeffs": list(intr.coeffs),
-    }
-    for _ in range(30):  # let auto-exposure settle
-        pipeline.wait_for_frames()
+    try:
+        intr = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
+        intrinsics = {
+            "width": intr.width, "height": intr.height,
+            "fx": intr.fx, "fy": intr.fy, "ppx": intr.ppx, "ppy": intr.ppy,
+            "model": str(intr.model), "coeffs": list(intr.coeffs),
+        }
+        for _ in range(30):  # let auto-exposure settle
+            pipeline.wait_for_frames()
+    except Exception:
+        try:
+            pipeline.stop()
+        except RuntimeError:
+            pass
+        raise
     return pipeline, intrinsics
 
 
@@ -196,6 +203,83 @@ def _consistency_error(T_base_cam, T_base_tcp_list, T_cam_target_list):
     return float(np.sqrt(np.mean(t_err ** 2))), float(np.sqrt(np.mean(np.square(r_err))))
 
 
+def estimate_board_pose(gray, board, detector, camera_matrix, distortion, min_corners=6):
+    """Return camera-to-board transform and detection quality, or None."""
+    if gray is None:
+        return None
+    detection = find_board(gray, board, detector, min_corners)
+    if detection is None:
+        return None
+    object_points, image_points, corners, _ = detection
+    try:
+        ok, rotation, translation = cv2.solvePnP(
+            object_points, image_points, camera_matrix, distortion, flags=cv2.SOLVEPNP_IPPE)
+        if not ok:
+            return None
+        rotation, translation = cv2.solvePnPRefineLM(
+            object_points, image_points, camera_matrix, distortion, rotation, translation)
+        transform = np.eye(4)
+        transform[:3, :3], _ = cv2.Rodrigues(rotation)
+        transform[:3, 3] = translation.ravel()
+        points_camera = object_points.reshape(-1, 3) @ transform[:3, :3].T + translation.ravel()
+        if not np.isfinite(transform).all() or np.any(points_camera[:, 2] <= 0):
+            return None
+        projected, _ = cv2.projectPoints(
+            object_points, rotation, translation, camera_matrix, distortion)
+        error = projected.reshape(-1, 2) - image_points.reshape(-1, 2)
+    except cv2.error:
+        return None
+    return transform, {
+        "corners": len(corners),
+        "reprojection_rms_px": float(np.sqrt(np.mean(np.sum(error ** 2, axis=1)))),
+        "image_points": image_points.reshape(-1, 2),
+    }
+
+
+def solve_calibration(robot_transforms, board_transforms, translation_limit_mm=5.0,
+                      rotation_limit_deg=2.0):
+    """Solve eye-to-hand without file writes; rotation RMS references the first sample."""
+    if len(robot_transforms) != len(board_transforms) or len(robot_transforms) < 3:
+        raise ValueError("Need at least 3 paired robot/board transforms")
+    for transform in (*robot_transforms, *board_transforms):
+        transform = np.asarray(transform)
+        if transform.shape != (4, 4) or not np.isfinite(transform).all():
+            raise ValueError("Transforms must be finite 4x4 matrices")
+    inverse_robot = [np.linalg.inv(transform) for transform in robot_transforms]
+    candidates = []
+    for name, method in HAND_EYE_METHODS.items():
+        try:
+            rotation, translation = cv2.calibrateHandEye(
+                [transform[:3, :3] for transform in inverse_robot],
+                [transform[:3, 3] for transform in inverse_robot],
+                [transform[:3, :3] for transform in board_transforms],
+                [transform[:3, 3] for transform in board_transforms], method=method)
+            transform = np.eye(4)
+            transform[:3, :3] = rotation
+            transform[:3, 3] = translation.ravel()
+            if (not np.isfinite(transform).all()
+                    or not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-5)
+                    or not np.isclose(np.linalg.det(rotation), 1.0, atol=1e-5)):
+                continue
+            translation_rms, rotation_rms = _consistency_error(
+                transform, robot_transforms, board_transforms)
+            if not np.isfinite([translation_rms, rotation_rms]).all():
+                continue
+        except (cv2.error, ValueError, np.linalg.LinAlgError):
+            continue
+        candidates.append({"method": name, "T_base_cam": transform.tolist(),
+                           "translation_rms_mm": translation_rms * 1000,
+                           "rotation_rms_deg": rotation_rms,
+                           "num_samples": len(robot_transforms)})
+    if not candidates:
+        raise ValueError("No hand-eye method produced a finite rigid transform")
+    passing = [candidate for candidate in candidates
+               if candidate["translation_rms_mm"] <= translation_limit_mm
+               and candidate["rotation_rms_deg"] <= rotation_limit_deg]
+    best = min(passing or candidates, key=lambda candidate: candidate["translation_rms_mm"])
+    return best, candidates
+
+
 def calibrate(args):
     with open(os.path.join(args.output_dir, "camera_intrinsics.json"), encoding="utf-8") as f:
         intrinsics = json.load(f)
@@ -205,32 +289,15 @@ def calibrate(args):
     K, dist = intrinsics_to_cv(intrinsics)
     board, detector = make_board(args)
 
-    R_base2tcp, t_base2tcp, R_target2cam, t_target2cam = [], [], [], []
     T_base_tcp_list, T_cam_target_list = [], []
     for s in samples:
         gray = cv2.imread(os.path.join(args.output_dir, "images", s["image"]), cv2.IMREAD_GRAYSCALE)
-        detection = find_board(gray, board, detector)
-        if detection is None:
+        estimate = estimate_board_pose(gray, board, detector, K, dist)
+        if estimate is None:
             print(f"  {s['image']}: board not found, skipped")
             continue
-        obj_pts, img_pts, _, _ = detection
-        ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, dist, flags=cv2.SOLVEPNP_IPPE)
-        if ok:
-            rvec, tvec = cv2.solvePnPRefineLM(obj_pts, img_pts, K, dist, rvec, tvec)
-        if not ok:
-            continue
-
-        T_cam_target = np.eye(4)
-        T_cam_target[:3, :3], _ = cv2.Rodrigues(rvec)
-        T_cam_target[:3, 3] = tvec.ravel()
+        T_cam_target, _ = estimate
         T_base_tcp = ur_pose_to_matrix(s["tcp_pose"])
-        # Eye-to-hand: feed base->TCP (inverse robot pose) so OpenCV returns cam->base
-        T_tcp_base = np.linalg.inv(T_base_tcp)
-
-        R_base2tcp.append(T_tcp_base[:3, :3])
-        t_base2tcp.append(T_tcp_base[:3, 3])
-        R_target2cam.append(T_cam_target[:3, :3])
-        t_target2cam.append(T_cam_target[:3, 3])
         T_base_tcp_list.append(T_base_tcp)
         T_cam_target_list.append(T_cam_target)
 
@@ -238,19 +305,18 @@ def calibrate(args):
     if n < 3:
         raise SystemExit(f"Need at least 3 valid samples, got {n} (15-25 recommended)")
 
-    best = None
     print(f"\nUsing {n} samples")
-    for name, method in HAND_EYE_METHODS.items():
-        R, t = cv2.calibrateHandEye(R_base2tcp, t_base2tcp, R_target2cam, t_target2cam, method=method)
-        T_base_cam = np.eye(4)
-        T_base_cam[:3, :3] = R
-        T_base_cam[:3, 3] = t.ravel()
-        t_rms, r_rms = _consistency_error(T_base_cam, T_base_tcp_list, T_cam_target_list)
+    best, candidates = solve_calibration(
+        T_base_tcp_list, T_cam_target_list, translation_limit_mm=float("inf"),
+        rotation_limit_deg=float("inf"))
+    for candidate in candidates:
+        name = candidate["method"]
+        t_rms, r_rms = candidate["translation_rms_mm"] / 1000, candidate["rotation_rms_deg"]
         print(f"  {name:<10} translation RMS {t_rms * 1000:6.2f} mm   rotation RMS {r_rms:5.2f} deg")
-        if best is None or t_rms < best[2]:
-            best = (name, T_base_cam, t_rms, r_rms)
 
-    name, T_base_cam, t_rms, r_rms = best
+    name = best["method"]
+    T_base_cam = np.array(best["T_base_cam"])
+    t_rms, r_rms = best["translation_rms_mm"] / 1000, best["rotation_rms_deg"]
     result = {
         "description": "T_base_cam: RealSense color optical frame -> UR base frame (meters)",
         "T_base_cam": T_base_cam.tolist(),
@@ -292,12 +358,12 @@ def main():
     parser.add_argument("mode", choices=["board", "collect", "calibrate"])
     parser.add_argument("--robot-ip", help="UR controller IP (collect mode)")
     parser.add_argument("--output-dir", default="UR_eye_to_hand_calib")
-    parser.add_argument("--dict", default="DICT_6X6_50",
+    parser.add_argument("--dict", default="DICT_6X6_250",
                         choices=["DICT_6X6_50", "DICT_6X6_100", "DICT_6X6_250", "DICT_6X6_1000"])
-    parser.add_argument("--squares-x", type=int, default=11, help="chessboard squares along board width")
-    parser.add_argument("--squares-y", type=int, default=8, help="chessboard squares along board height")
-    parser.add_argument("--square-length", type=float, default=0.02, help="printed square side in meters")
-    parser.add_argument("--marker-length", type=float, default=0.015, help="printed marker side in meters")
+    parser.add_argument("--squares-x", type=int, default=5, help="chessboard squares along board width")
+    parser.add_argument("--squares-y", type=int, default=7, help="chessboard squares along board height")
+    parser.add_argument("--square-length", type=float, default=0.032, help="printed square side in meters")
+    parser.add_argument("--marker-length", type=float, default=0.025, help="printed marker side in meters")
     parser.add_argument("--no-legacy", dest="legacy", action="store_false",
                         help="use the OpenCV >=4.6 ChArUco layout instead of the calib.io/legacy one")
     parser.add_argument("--dpi", type=int, default=300, help="print resolution (board mode)")
