@@ -7,6 +7,8 @@ Move the robot tool through each waypoint in order, in a straight line, and
 pause briefly (~1 second) at each waypoint so an attached sensor/camera can
 capture data, then continue to the next waypoint.
 
+The Z-axis of the robot TCP should align with the robot base Y-axis while perfoming the inspection. 
+
 Preserve the supplied sequence exactly, including EVERY repeated waypoint visit.
 Repeated visits intentionally retrace tubes to reach branches. Do not reorder,
 deduplicate, simplify, shortcut, smooth, or use corner blending between these
