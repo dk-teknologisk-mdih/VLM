@@ -9,6 +9,7 @@ ABB_gripper_camera_calib/
 *.png
 *.json
 *.zip
+*.html
 .env
 orchestrator.log
 generated_modules/
