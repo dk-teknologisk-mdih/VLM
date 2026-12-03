@@ -49,9 +49,11 @@ class RobotExecutor(Protocol):
 
 @runtime_checkable
 class ModulePreparer(Protocol):
-    """Rewrites LLM-generated code to match the robot's entry-point convention."""
+    """Prepares generated code for validation and robot execution."""
 
     def prepare(self, code: str) -> str: ...
+    def prepare_for_validation(self, code: str) -> str: ...
+    def prepare_for_execution(self, code: str) -> str: ...
 
 
 @dataclass
