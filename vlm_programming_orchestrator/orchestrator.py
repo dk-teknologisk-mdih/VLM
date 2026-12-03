@@ -96,8 +96,10 @@ class VLMOrchestrator:
         # Runtime artefacts
         self.plan_data = None
         self.current_prompt: str = ""
-        self.current_code: str = ""        # extracted/cleaned code
+        self.current_code: str = ""        # extracted source used for retries
         self.current_raw_code: str = ""    # raw LLM reply (with fences)
+        self.validation_code: str = ""
+        self.execution_code: str = ""
         self.error_message: str = ""
         self.attempt: int = 0
 
@@ -309,12 +311,15 @@ class VLMOrchestrator:
     def _state_save_module(self):
         local_path = self.config.local_output_dir / self.config.module_filename
         try:
-            prepared_code = self.robot_backend.module_preparer.prepare(self.current_code)
-            self.current_code = prepared_code
-            local_path.write_text(prepared_code, encoding="utf-8")
+            preparer = self.robot_backend.module_preparer
+            validation_code = preparer.prepare_for_validation(self.current_code)
+            execution_code = preparer.prepare_for_execution(self.current_code)
+            local_path.write_text(execution_code, encoding="utf-8")
+            self.validation_code = validation_code
+            self.execution_code = execution_code
             logger.info(f"Module saved to {local_path}")
-        except IOError as e:
-            self.error_message = f"Failed to save module: {e}"
+        except (IOError, ValueError) as e:
+            self.error_message = f"Failed to prepare or save module: {e}"
             logger.error(self.error_message)
             self.state = State.ERROR
             return
@@ -343,7 +348,7 @@ class VLMOrchestrator:
                     self.state = State.ERROR
                 return
 
-        syntax_ok, error_msg = verifier.verify(self.current_code)
+        syntax_ok, error_msg = verifier.verify(self.validation_code)
         if syntax_ok:
             logger.info("Syntax validation passed.")
             self.state = State.SIMULATE
