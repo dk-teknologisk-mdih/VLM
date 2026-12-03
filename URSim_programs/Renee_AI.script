@@ -1,15 +1,8 @@
 def Renee_AI():
   global _hidden_verificationVariable=0
-  set_tcp(p[0.0,0.0,0.0,0.0,0.0,0.0])
-  set_safety_mode_transition_hardness(1)
-  set_tool_communication(False, 115200, 0, 1, 1.5, 3.5)
-  set_tool_output_mode(0)
-  set_tool_digital_output_mode(0, 1)
-  set_tool_digital_output_mode(1, 1)
-  set_tool_voltage(0)
   set_gravity([0.0, 0.0, 9.82])
+  set_safety_mode_transition_hardness(1)
   set_target_payload(0.000000, [0.000000, 0.000000, 0.000000], [0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000])
-  tool_wrench_limit_disable()
   set_standard_analog_input_domain(0, 1)
   set_standard_analog_input_domain(1, 1)
   set_tool_analog_input_domain(0, 1)
@@ -18,15 +11,22 @@ def Renee_AI():
   set_analog_outputdomain(1, 0)
   set_input_actions_to_default()
   motion_version_set(2)
+  set_tool_communication(False, 115200, 0, 1, 1.5, 3.5)
+  set_tool_output_mode(0)
+  set_tool_digital_output_mode(0, 1)
+  set_tool_digital_output_mode(1, 1)
+  set_tool_voltage(0)
+  set_tcp(p[0.0,0.0,0.0,0.0,0.0,0.0])
+  tool_wrench_limit_disable()
   global Point_1=p[0.5568588668091735,0.5548622133012638,0.6077329510362108,0.5184275471925491,-2.0915986091434484,-2.2102185666998215]
-  step_count_7d73ec32_2135_499e_9b61_19130710206f = 0.0
-  thread Step_Counter_Thread_f218fe6d_d38a_44c5_b217_2700c25fa892():
+  step_count_a558442a_53a8_4347_950e_3c6811501b93 = 0.0
+  thread Step_Counter_Thread_1876f754_9f88_4d82_9e3d_a982ab0428d3():
     while (True):
-      step_count_7d73ec32_2135_499e_9b61_19130710206f = step_count_7d73ec32_2135_499e_9b61_19130710206f + 1.0
+      step_count_a558442a_53a8_4347_950e_3c6811501b93 = step_count_a558442a_53a8_4347_950e_3c6811501b93 + 1.0
       sync()
     end
   end
-  run Step_Counter_Thread_f218fe6d_d38a_44c5_b217_2700c25fa892()
+  run Step_Counter_Thread_1876f754_9f88_4d82_9e3d_a982ab0428d3()
   global Waypoint_1_p=p[.202350710485, .489878748956, .593238324747, -1.522451921119, .525571005386, -.411993328570]
   global Waypoint_1_q=[-2.2283842569347385, -1.5049524890535109, 1.7379816560749723, -3.350061839431465, -1.510878000816156, 0.06568613719612185]
   $ 2 "Robot Program"
@@ -39,85 +39,83 @@ def Renee_AI():
   $ 7 "Waypoint_1" "breakAfter"
   movej(Waypoint_1_q, a=1.3962634015954636, v=1.0471975511965976)
   $ 8 "Script: generated_task.script"
-  def inspection_program():
-    # T_base_cam as a UR pose (position + axis-angle rotation vector)
-    # Derived from the 4x4 transformation matrix T_base_cam
-    global T_base_cam = p[0.352728458264352, -0.21258760881184183, 0.11788934094986696, -1.538543, 0.024168, 0.017202]
+  def inspect_structure():
+    # ---- Motion parameters (conservative to avoid protective stops) ----
+    a_lin = 0.3
+    v_lin = 0.08
+    a_jnt = 0.8
+    v_jnt = 0.5
+    dwell = 1.0
   
-    # Offset to apply in camera frame: -0.4 m in camera X
-    global x_offset = -0.40
+    # ---- TCP orientation ----
+    # Tool +Z must align with base +Y.
+    # Choose: tool X = base X, tool Y = base -Z, tool Z = base Y
+    # This is a rotation of -90 deg about base X -> axis-angle (-pi/2, 0, 0)
+    rx = -1.5707963267948966
+    ry = 0.0
+    rz = 0.0
   
-    # Movement parameters (conservative for inspection)
-    global accel = 0.3
-    global vel = 0.05
+    # ---- Waypoints in UR base frame (precomputed: p_base = T_base_cam * p_cam) ----
+    p1  = p[ 1.07384,  0.39877, -0.49863, rx, ry, rz]
+    p2  = p[ 1.03774,  0.39413, -0.37017, rx, ry, rz]
+    p3  = p[ 0.97894,  0.38123,  0.00113, rx, ry, rz]
+    p4  = p[ 0.96525,  0.37908,  0.06166, rx, ry, rz]
+    p5  = p[ 0.95649,  0.37705,  0.12001, rx, ry, rz]
+    p6  = p[ 0.96037,  0.37548,  0.16887, rx, ry, rz]
+    p7  = p[ 0.95649,  0.37705,  0.12001, rx, ry, rz]
+    p8  = p[ 0.64234,  0.38398, -0.19112, rx, ry, rz]
+    p9  = p[ 0.61719,  0.37521,  0.06589, rx, ry, rz]
+    p10 = p[ 0.61807,  0.37360,  0.11486, rx, ry, rz]
+    p11 = p[ 0.61719,  0.37521,  0.06589, rx, ry, rz]
+    p12 = p[ 0.38349,  0.38612, -0.33931, rx, ry, rz]
+    p13 = p[ 0.66113,  0.39301, -0.45788, rx, ry, rz]
+    p14 = p[ 0.64234,  0.38398, -0.19112, rx, ry, rz]
+    p15 = p[ 0.95649,  0.37705,  0.12001, rx, ry, rz]
+    p16 = p[ 0.96525,  0.37908,  0.06166, rx, ry, rz]
+    p17 = p[ 0.66113,  0.39301, -0.45788, rx, ry, rz]
   
-    # Compute the first waypoint pose
-    local first_wp = pose_trans(T_base_cam, p[0.335 + x_offset, 0.143, 0.57, 0, 0, 0])
+    # ---- Pre-approach: move in joint space to a safe configuration near p1 ----
+    # Using movej with a pose lets the controller choose a valid IK solution
+    # (nearest to current joints), avoiding the large reconfiguration that a
+    # direct movel from an arbitrary start pose would cause (which can trigger
+    # a protective stop near joint limits / singularities).
+    movej(p1, a=a_jnt, v=v_jnt, r=0)
+    sleep(dwell)
   
-    # Use movej to safely approach the first waypoint (avoids protective stop)
-    movej(first_wp, a=1.0, v=0.5)
-    sleep(1.0)
-  
-    # --- Waypoint 2: top_tube_front ---
-    movel(pose_trans(T_base_cam, p[0.381 + x_offset, 0.116, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 3: top_tube_rear ---
-    movel(pose_trans(T_base_cam, p[0.65 + x_offset, 0.131, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 4: seat_post_clamp ---
-    movel(pose_trans(T_base_cam, p[0.68 + x_offset, 0.11, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 5: seat_tube_lower ---
-    movel(pose_trans(T_base_cam, p[0.627 + x_offset, 0.462, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 6: bottom_bracket ---
-    movel(pose_trans(T_base_cam, p[0.615 + x_offset, 0.609, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 7: chainstay_front ---
-    movel(pose_trans(T_base_cam, p[0.701 + x_offset, 0.609, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 8: rear_dropout ---
-    movel(pose_trans(T_base_cam, p[0.888 + x_offset, 0.586, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 9: seatstay_upper ---
-    movel(pose_trans(T_base_cam, p[0.736 + x_offset, 0.308, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 10: seat_post_clamp ---
-    movel(pose_trans(T_base_cam, p[0.68 + x_offset, 0.131, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 11: top_tube_rear ---
-    movel(pose_trans(T_base_cam, p[0.65 + x_offset, 0.131, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 12: top_tube_front ---
-    movel(pose_trans(T_base_cam, p[0.381 + x_offset, 0.116, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 13: head_tube ---
-    movel(pose_trans(T_base_cam, p[0.335 + x_offset, 0.143, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 14: down_tube_upper ---
-    movel(pose_trans(T_base_cam, p[0.355 + x_offset, 0.256, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 15: down_tube_lower ---
-    movel(pose_trans(T_base_cam, p[0.545 + x_offset, 0.591, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
-    # --- Waypoint 16: bottom_bracket ---
-    movel(pose_trans(T_base_cam, p[0.615 + x_offset, 0.609, 0.57, 0, 0, 0]), a=accel, v=vel)
-    sleep(1.0)
-  
+    # ---- Inspection path: strict linear moves, no blending, stop at each ----
+    movel(p2,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p3,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p4,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p5,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p6,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p7,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p8,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p9,  a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p10, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p11, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p12, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p13, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p14, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p15, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p16, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
+    movel(p17, a=a_lin, v=v_lin, r=0)
+    sleep(dwell)
   end
-  inspection_program()
+  
+  inspect_structure()
 end
