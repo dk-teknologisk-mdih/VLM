@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+import numpy as np
 import yaml
 from PIL import Image, ImageDraw
 
@@ -701,9 +702,13 @@ class PathInspectionIntegrationTests(unittest.TestCase):
     def test_saved_plan_still_bypasses_vlm(self):
         plan_path = Path("saved.yaml")
         plan_path.write_text(yaml.safe_dump(self.initial), encoding="utf-8")
+        Path("VLM_output").mkdir(exist_ok=True)
+        np.savetxt(orchestrator_module._SAVED_DEPTH_FILE,
+                   np.full((48, 64), 900), fmt="%d")
         orchestrator = self.make_orchestrator(vlm_plan_file=plan_path)
         orchestrator._state_plan_task()
         self.assertEqual(orchestrator.state, State.GENERATE_CODE)
+        self.assertAlmostEqual(orchestrator.plan_data[0]["trajectory"][0]["point"][2], 0.6)
         orchestrator.task_backend.plan.assert_not_called()
 
     def test_ordering_failure_stops_before_codegen(self):

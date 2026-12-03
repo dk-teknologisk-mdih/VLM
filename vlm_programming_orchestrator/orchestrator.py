@@ -17,10 +17,13 @@ Implements the full 12-step workflow as a state machine:
  12. run_continuous loops back to step 1
 """
 
+import json
 import logging
 import shutil
 import time
+from pathlib import Path
 
+import numpy as np
 import yaml
 
 from .config import Config, State
@@ -28,14 +31,18 @@ from .human_review import ask_human_review_with_feedback, ask_skip_validation
 from .llm.registry import get_codegen_backend
 from .pipeline_events import PipelineEvents, QueueLogHandler
 from .robots.registry import get_robot_backend
-from .tasks.common import extract_code_block
-from .tasks.path_inspection.pipeline import WaypointOrderingError, WaypointVerificationError
+from .tasks.common import add_depth_to_detections, convert_plan_to_3d, extract_code_block
+from .tasks.path_inspection.pipeline import (_CALIB_FILE, WaypointOrderingError,
+                                            WaypointVerificationError)
 from .tasks.registry import get_task_backend
 
 # Late-imported (inside methods) to avoid pulling the GUI deps unless used:
 #   from GUI_VLM_input import get_user_input
 
 logger = logging.getLogger("orchestrator")
+
+# Written by capture_realsense_image() during the same run as the pixel plan.
+_SAVED_DEPTH_FILE = Path("VLM_output/0_raw_realsense_capture_depth.txt")
 
 
 def _normalize_loaded_plan(loaded):
@@ -47,24 +54,24 @@ def _normalize_loaded_plan(loaded):
         and len(item["point"]) >= 2
         for item in loaded
     ):
-        return [{
+        # Pixel plan ([y_norm, x_norm] on 0-1000): convert exactly like the live pipeline.
+        if any(len(item["point"]) < 3 for item in loaded):
+            depth_image = np.loadtxt(_SAVED_DEPTH_FILE, dtype=np.int32)
+            image_size = (depth_image.shape[1], depth_image.shape[0])
+            add_depth_to_detections(loaded, depth_image, image_size, hardcoded=False)
+        with open(_CALIB_FILE, encoding="utf-8") as f:
+            intrinsics = json.load(f)["camera_intrinsics"]
+        plan_pixel = [{
             "step": 1,
             "action": "inspect",
             "trajectory": [
-                {
-                    "point": [
-                        float(item["point"][1]) / 1000.0,
-                        float(item["point"][0]) / 1000.0,
-                        (
-                            float(item["point"][2]) / 1000.0
-                            if len(item["point"]) > 2 else 0.57
-                        ),
-                    ],
-                    "label": item.get("label", "inspect_point"),
-                }
+                {"point": item["point"], "label": item.get("label", "inspect_point")}
                 for item in loaded
             ],
         }]
+        return convert_plan_to_3d(
+            None, plan_pixel, (intrinsics["width"], intrinsics["height"]),
+            None, None, intrinsics=intrinsics)
     return loaded
 
 
@@ -185,12 +192,12 @@ class VLMOrchestrator:
             try:
                 loaded = yaml.safe_load(
                     self.config.vlm_plan_file.read_text(encoding="utf-8"))
-            except (OSError, yaml.YAMLError) as e:
+                self.plan_data = _normalize_loaded_plan(loaded)
+            except (OSError, ValueError, KeyError, yaml.YAMLError) as e:
                 self.error_message = f"Failed to load VLM plan file: {e}"
                 logger.error(self.error_message)
                 self.state = State.ERROR
                 return
-            self.plan_data = _normalize_loaded_plan(loaded)
             if not self.plan_data:
                 self.error_message = "VLM plan file did not contain any plan data."
                 logger.error(self.error_message)
