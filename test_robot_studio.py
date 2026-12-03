@@ -3,6 +3,7 @@ Test script for RobotStudio automation.
 """
 
 from vlm_programming_orchestrator import Config
+from vlm_programming_orchestrator.robots.abb.module_preparer import RapidModulePreparer
 from vlm_programming_orchestrator.robots.abb.robotstudio import RobotStudioAutomation
 
 
@@ -20,7 +21,8 @@ def main():
     with open("test_code.modx", "r", encoding="utf-8") as f:
         test_code = f.read()
 
-    syntax_ok, error_msg = rs.verify(test_code)
+    validation_code = RapidModulePreparer().prepare_for_validation(test_code)
+    syntax_ok, error_msg = rs.verify(validation_code)
     if syntax_ok:
         print("Syntax validation passed.")
     else:
