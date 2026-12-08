@@ -44,7 +44,7 @@ def extract_code_block(text):
     return body.strip()
 
 
-def add_depth_to_detections(detections, depth_image, image_size, hardcoded=False, hardcoded_depth_mm=990):
+def add_depth_to_detections(detections, depth_image, image_size, hardcoded=False, hardcoded_depth_mm=990, depth_mm_offset_from_object=0):
     """Add a depth value (mm) to each detection's `point` list, in place.
 
     Args:
@@ -54,6 +54,7 @@ def add_depth_to_detections(detections, depth_image, image_size, hardcoded=False
         hardcoded: If True, use `hardcoded_depth_mm` for all detections instead
             of sampling the depth image (useful when depth data is unreliable).
         hardcoded_depth_mm: Fixed depth value used when `hardcoded` is True.
+        depth_mm_offset_from_object: Offset to subtract from the depth value (in mm).
 
     Returns:
         list: The same `detections` list, with depth appended to each point.
@@ -84,7 +85,7 @@ def add_depth_to_detections(detections, depth_image, image_size, hardcoded=False
                     print("No valid neighboring depth values found, setting depth to 0")
                     depth_value = 0
 
-        detection['point'].append(int(depth_value))
+        detection['point'].append(int(depth_value - depth_mm_offset_from_object))
         print(
             f"{detection['label']} at pixel ({abs_x}, {abs_y}) with depth {depth_value} mm")
 

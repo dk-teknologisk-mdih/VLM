@@ -383,7 +383,7 @@ def plan_inspection_path(
 
     add_depth_to_detections(
         waypoints_pixel, depth_image, image_size,
-        hardcoded=True)
+        hardcoded=False, depth_mm_offset_from_object=300)
 
     # Wrap as a single "step" so it reuses the generic step/trajectory/waypoint
     # schema shared with other tasks (see tasks/common.py::convert_plan_to_3d).
