@@ -17,62 +17,26 @@ Implements the full 12-step workflow as a state machine:
  12. run_continuous loops back to step 1
 """
 
-import json
 import logging
-import shutil
 import time
 from pathlib import Path
 
-import numpy as np
 import yaml
 
 from .config import Config, State
-from .human_review import ask_human_review_with_feedback, ask_skip_validation
 from .llm.registry import get_codegen_backend
 from .pipeline_events import PipelineEvents, QueueLogHandler
 from .robots.registry import get_robot_backend
-from .tasks.common import add_depth_to_detections, convert_plan_to_3d, extract_code_block
-from .tasks.path_inspection.pipeline import (_CALIB_FILE, WaypointOrderingError,
+from .skills import codegen, deployment, interaction, planning, validation
+from .tasks.path_inspection.pipeline import (_CALIB_FILE, _STANDOFF_MM,
+                                            WaypointOrderingError,
                                             WaypointVerificationError)
 from .tasks.registry import get_task_backend
-
-# Late-imported (inside methods) to avoid pulling the GUI deps unless used:
-#   from GUI_VLM_input import get_user_input
 
 logger = logging.getLogger("orchestrator")
 
 # Written by capture_realsense_image() during the same run as the pixel plan.
 _SAVED_DEPTH_FILE = Path("VLM_output/0_raw_realsense_capture_depth.txt")
-
-
-def _normalize_loaded_plan(loaded):
-    if isinstance(loaded, dict):
-        return loaded.get("plan_data", loaded)
-    if isinstance(loaded, list) and all(
-        isinstance(item, dict)
-        and isinstance(item.get("point"), list)
-        and len(item["point"]) >= 2
-        for item in loaded
-    ):
-        # Pixel plan ([y_norm, x_norm] on 0-1000): convert exactly like the live pipeline.
-        if any(len(item["point"]) < 3 for item in loaded):
-            depth_image = np.loadtxt(_SAVED_DEPTH_FILE, dtype=np.int32)
-            image_size = (depth_image.shape[1], depth_image.shape[0])
-            add_depth_to_detections(loaded, depth_image, image_size, hardcoded=False)
-        with open(_CALIB_FILE, encoding="utf-8") as f:
-            intrinsics = json.load(f)["camera_intrinsics"]
-        plan_pixel = [{
-            "step": 1,
-            "action": "inspect",
-            "trajectory": [
-                {"point": item["point"], "label": item.get("label", "inspect_point")}
-                for item in loaded
-            ],
-        }]
-        return convert_plan_to_3d(
-            None, plan_pixel, (intrinsics["width"], intrinsics["height"]),
-            None, None, intrinsics=intrinsics)
-    return loaded
 
 
 class VLMOrchestrator:
@@ -177,9 +141,8 @@ class VLMOrchestrator:
     # ---- State handlers ----------------------------------------------
 
     def _state_run_gui(self):
-        from .gui import get_user_input  # pylint: disable=C0415
         logger.info("Launching GUI for user input...")
-        self.gui_config = get_user_input(display_name=self.config.display_name)
+        self.gui_config = interaction.get_user_input(display_name=self.config.display_name)
         if self.gui_config is None:
             logger.info("User cancelled the GUI.")
             self.state = State.DONE
@@ -190,9 +153,9 @@ class VLMOrchestrator:
     def _state_plan_task(self):
         if self.config.vlm_plan_file is not None:
             try:
-                loaded = yaml.safe_load(
-                    self.config.vlm_plan_file.read_text(encoding="utf-8"))
-                self.plan_data = _normalize_loaded_plan(loaded)
+                self.plan_data = planning.load_plan_file(
+                    self.config.vlm_plan_file, _SAVED_DEPTH_FILE, _CALIB_FILE,
+                    depth_mm_offset_from_object=_STANDOFF_MM)
             except (OSError, ValueError, KeyError, yaml.YAMLError) as e:
                 self.error_message = f"Failed to load VLM plan file: {e}"
                 logger.error(self.error_message)
@@ -239,27 +202,20 @@ class VLMOrchestrator:
 
         if self.config.code_file is not None and self.attempt == 1:
             try:
-                loaded_code = self.config.code_file.read_text(encoding="utf-8")
+                self.current_raw_code, self.current_code = codegen.load_code_file(
+                    self.config.code_file)
             except OSError as e:
                 self.error_message = f"Failed to load code file: {e}"
                 logger.error(self.error_message)
                 self.state = State.ERROR
                 return
-            self.current_raw_code = loaded_code
-            self.current_code = extract_code_block(loaded_code)
             if not self.current_code:
                 self.error_message = "Code file was empty."
                 logger.error(self.error_message)
                 self.state = State.ERROR
                 return
             if self.plan_data is not None:
-                self.current_prompt = self.task_backend.build_prompt(
-                    self.plan_data,
-                    robot_type=self.config.robot_type,
-                    code_language=self.config.code_language,
-                    task_description_file=self.config.task_description_file,
-                    best_practices_file=self.config.best_practices_file,
-                )
+                self.current_prompt = self._build_code_prompt()
             logger.info(f"Loaded robot code from {self.config.code_file}")
             self.state = State.SAVE_MODULE
             return
@@ -283,19 +239,12 @@ class VLMOrchestrator:
             )
 
         if self.attempt == 1:
-            prompt = self.task_backend.build_prompt(
-                self.plan_data,
-                robot_type=self.config.robot_type,
-                code_language=self.config.code_language,
-                task_description_file=self.config.task_description_file,
-                best_practices_file=self.config.best_practices_file,
-            )
-            self.current_prompt = prompt
-            generated = self.codegen_backend.generate_code(
-                prompt, events=self.events,
-            )
+            self.current_prompt = self._build_code_prompt()
+            raw_code, code = codegen.generate_robot_code(
+                self.codegen_backend, self.current_prompt, events=self.events)
         else:
-            generated = self.codegen_backend.fix_code(
+            raw_code, code = codegen.fix_robot_code(
+                self.codegen_backend,
                 self.current_raw_code or self.current_code,
                 self.error_message,
                 self.current_prompt,
@@ -304,26 +253,32 @@ class VLMOrchestrator:
                 events=self.events,
             )
 
-        if not generated:
+        if not raw_code:
             self.error_message = "LLM returned empty code."
             logger.error(self.error_message)
             self.state = State.ERROR
             return
 
-        self.current_raw_code = generated
-        self.current_code = extract_code_block(generated)
+        self.current_raw_code = raw_code
+        self.current_code = code
         logger.info("Code generated successfully.")
         self.state = State.SAVE_MODULE
+
+    def _build_code_prompt(self):
+        return codegen.build_code_prompt(
+            self.task_backend,
+            self.plan_data,
+            robot_type=self.config.robot_type,
+            code_language=self.config.code_language,
+            task_description_file=self.config.task_description_file,
+            best_practices_file=self.config.best_practices_file,
+        )
 
     def _state_save_module(self):
         local_path = self.config.local_output_dir / self.config.module_filename
         try:
-            preparer = self.robot_backend.module_preparer
-            validation_code = preparer.prepare_for_validation(self.current_code)
-            execution_code = preparer.prepare_for_execution(self.current_code)
-            local_path.write_text(execution_code, encoding="utf-8")
-            self.validation_code = validation_code
-            self.execution_code = execution_code
+            self.validation_code, self.execution_code = validation.prepare_module(
+                self.robot_backend.module_preparer, self.current_code, local_path)
             logger.info(f"Module saved to {local_path}")
         except (IOError, ValueError) as e:
             self.error_message = f"Failed to prepare or save module: {e}"
@@ -337,46 +292,40 @@ class VLMOrchestrator:
             self.state = State.TRANSFER_TO_ROBOT
 
     def _state_validate(self):
-        verifier = self.robot_backend.syntax_verifier
-        if not verifier.is_connected():
-            if not verifier.connect():
-                if self.events is not None:
-                    skip = self.events.request_skip_validation()
-                else:
-                    skip = ask_skip_validation()
-                if skip:
-                    logger.warning(
-                        "Robot backend not available. User chose to skip validation.")
-                    self.state = State.TRANSFER_TO_ROBOT
-                else:
-                    logger.error(
-                        "Robot backend not available. User chose to abort.")
-                    self.error_message = "Robot backend not available and user declined to skip validation."
-                    self.state = State.ERROR
-                return
+        connected, syntax_ok, error_msg = validation.verify_syntax(
+            self.robot_backend.syntax_verifier, self.validation_code)
+        if not connected:
+            if interaction.ask_skip_validation(self.events):
+                logger.warning(
+                    "Robot backend not available. User chose to skip validation.")
+                self.state = State.TRANSFER_TO_ROBOT
+            else:
+                logger.error(
+                    "Robot backend not available. User chose to abort.")
+                self.error_message = "Robot backend not available and user declined to skip validation."
+                self.state = State.ERROR
+            return
 
-        syntax_ok, error_msg = verifier.verify(self.validation_code)
         if syntax_ok:
             logger.info("Syntax validation passed.")
             self.state = State.SIMULATE
         else:
             logger.warning(f"Syntax errors: {error_msg}")
-            self.error_message = self.robot_backend.error_describer.describe_error(error_msg)
+            self.error_message = validation.describe_error(
+                self.robot_backend.error_describer, error_msg)
             self.state = State.FIX_SYNTAX_ERRORS
 
     def _state_fix_syntax(self):
         self.state = State.GENERATE_CODE
 
     def _state_simulate(self):
-        simulator = self.robot_backend.simulator
-        if not simulator.start_simulation():
-            self.error_message = "Failed to start simulation."
+        started, success, errors = validation.simulate(self.robot_backend.simulator)
+        if not started:
+            self.error_message = errors
             logger.error(self.error_message)
             self.state = State.ERROR
             return
 
-        success, errors = simulator.wait_for_simulation_complete()
-        simulator.stop_simulation()
         if success:
             logger.info("Simulation completed successfully.")
             if self.config.require_human_review:
@@ -387,15 +336,12 @@ class VLMOrchestrator:
             logger.warning(f"Simulation failed: {errors}")
             self.error_message = (
                 f"Simulation error: "
-                f"{self.robot_backend.error_describer.describe_error(errors)}"
+                f"{validation.describe_error(self.robot_backend.error_describer, errors)}"
             )
             self.state = State.FIX_SYNTAX_ERRORS
 
     def _state_human_review(self):
-        if self.events is not None:
-            approved, feedback = self.events.request_human_review()
-        else:
-            approved, feedback = ask_human_review_with_feedback()
+        approved, feedback = interaction.human_review(self.events)
         if approved:
             logger.info("Human approved the simulation.")
             self.state = State.TRANSFER_TO_ROBOT
@@ -410,9 +356,8 @@ class VLMOrchestrator:
 
     def _state_transfer(self):
         src = self.config.local_output_dir / self.config.module_filename
-        dst = self.config.ftp_shared_dir / self.config.module_filename
         try:
-            shutil.copy2(str(src), str(dst))
+            dst = deployment.transfer_module(src, self.config.ftp_shared_dir)
             logger.info(f"Module copied to FTP share: {dst}")
             self.state = State.SEND_LOAD
         except (IOError, OSError) as e:
@@ -422,14 +367,14 @@ class VLMOrchestrator:
 
     def _state_send_load(self):
         executor = self.robot_backend.executor
-        if not executor.is_connected():
-            if not executor.connect():
-                self.error_message = "Cannot connect to robot."
-                logger.error(self.error_message)
-                self.state = State.ERROR
-                return
+        if not deployment.connect_robot(executor):
+            self.error_message = "Cannot connect to robot."
+            logger.error(self.error_message)
+            self.state = State.ERROR
+            return
 
-        success, message = executor.load_module(self.config.module_filename)
+        success, message = deployment.load_module_on_robot(
+            executor, self.config.module_filename)
         if success:
             self.state = State.SEND_START
             return
@@ -443,7 +388,7 @@ class VLMOrchestrator:
             self.state = State.ERROR
 
     def _state_send_start(self):
-        success, message = self.robot_backend.executor.start_execution()
+        success, message = deployment.start_execution(self.robot_backend.executor)
         if success:
             self.state = State.CLEANUP
         else:

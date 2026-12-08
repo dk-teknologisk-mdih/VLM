@@ -2,11 +2,23 @@
 
 import os
 
+from ...skills.base import BLOCK_STACKING, PERCEPTION, skill
 from ..common import load_prompt_template
 
 _PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "prompts")
+_IMAGE = ("object", "RGB image (PIL.Image)")
 
 
+@skill(
+    category=PERCEPTION,
+    use_cases=(BLOCK_STACKING,),
+    resources=("detector",),
+    params={
+        "image": _IMAGE,
+        "object_to_stack": ("string", "Object name, or list of names, to detect, e.g. red block"),
+    },
+    outputs={"blocks": ("array", "Detected blocks {point: [y, x], label} on the 0-1000 grid")},
+)
 def detect_blocks(detector, image, object_to_stack):
     """Detect all blocks to stack in the image.
 
@@ -31,6 +43,16 @@ def detect_blocks(detector, image, object_to_stack):
     return detector.detect_objects(image, prompt)
 
 
+@skill(
+    category=PERCEPTION,
+    use_cases=(BLOCK_STACKING,),
+    resources=("detector",),
+    params={
+        "image": _IMAGE,
+        "where_to_stack": ("string", "Description of the target location"),
+    },
+    outputs={"target_location": ("object", "Target {point: [y, x], label}, or null if not found")},
+)
 def detect_target_location(detector, image, where_to_stack):
     """Detect the target stacking location in the image.
 

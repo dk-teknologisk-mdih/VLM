@@ -1,12 +1,41 @@
 """Main pipeline for stacking-trajectory planning (VLM detection + planning stage)."""
 
-import numpy as np
-
+from ...skills.base import BLOCK_STACKING, PLANNING, skill
+from ...skills.perception import capture_image, draw_points
 from ...vision.registry import get_detector_backend
 from ..common import add_depth_to_detections, convert_plan_to_3d, extract_waypoints_for_visualization
 from .detection import detect_blocks, detect_target_location
 from .trajectory import build_trajectory_prompt
 from .utils import print_summary, save_detections, save_plan
+
+
+@skill(
+    category=PLANNING,
+    use_cases=(BLOCK_STACKING,),
+    resources=("detector",),
+    params={
+        "image": ("object", "RGB image (PIL.Image)"),
+        "blocks": ("array", "Detected blocks {point: [y, x], label}"),
+        "target_location": ("object", "Target {point: [y, x], label}, or null"),
+        "object_to_stack": ("string", "Object name, or list of names, to stack"),
+        "where_to_stack": ("string", "Description of the target location"),
+        "stack_order": ("array", "Bottom-to-top order of block colours"),
+    },
+    outputs={"plan_pixel": ("array", "Plan steps with pick/place trajectories on the 0-1000 grid")},
+)
+def plan_stacking_waypoints(detector, image, blocks, target_location, object_to_stack,
+                            where_to_stack, stack_order=None):
+    """Asks the VLM for a pick-and-place trajectory that stacks the detected blocks."""
+    trajectory_prompt = build_trajectory_prompt(
+        blocks, target_location, object_to_stack, where_to_stack, stack_order)
+
+    prompt_path = detector.ensure_output_dir("2_trajectory_prompt.txt")
+    with open(prompt_path, "w", encoding="utf-8") as f:
+        f.write(trajectory_prompt)
+    print(f"Trajectory prompt saved to: {prompt_path}")
+
+    return detector.detect_objects(
+        image, trajectory_prompt, save_path="2_stacking_plan_pixel.yaml")
 
 
 def plan_stacking_trajectory(
@@ -60,10 +89,8 @@ def plan_stacking_trajectory(
         exposure=exposure, contrast=contrast, brightness_target=brightness_target,
         model_id=vlm_model,
     )
-    image, depth_frame, depth_intrinsic = detector.capture_realsense_image(
-        "0_raw_realsense_capture.png")
+    image, depth_frame, depth_intrinsic, depth_image = capture_image(detector)
     image_size = image.size
-    depth_image = np.asanyarray(depth_frame.get_data())
 
     # Detect blocks
     blocks = detect_blocks(detector, image, object_to_stack)
@@ -96,26 +123,18 @@ def plan_stacking_trajectory(
     if target_location:
         all_detected.append(target_location)
     save_detections(detector, all_detected, "1_detected_objects.yaml")
-    detector.draw_points_on_image(
-        image, all_detected, output_path="1_detected_objects.png")
+    draw_points(
+        detector, image, all_detected, output_path="1_detected_objects.png")
 
-    # Generate trajectory plan
-    trajectory_prompt = build_trajectory_prompt(
-        blocks, target_location, object_to_stack, where_to_stack, stack_order)
-
-    prompt_path = detector.ensure_output_dir("2_trajectory_prompt.txt")
-    with open(prompt_path, "w", encoding="utf-8") as f:
-        f.write(trajectory_prompt)
-    print(f"Trajectory prompt saved to: {prompt_path}")
-
-    plan_pixel = detector.detect_objects(
-        image, trajectory_prompt, save_path="2_stacking_plan_pixel.yaml")
+    plan_pixel = plan_stacking_waypoints(
+        detector, image, blocks, target_location, object_to_stack, where_to_stack,
+        stack_order)
 
     # Visualize trajectory
     all_waypoints = extract_waypoints_for_visualization(plan_pixel)
     all_waypoints.extend(all_detected)
-    detector.draw_points_on_image(
-        image, all_waypoints, output_path="2_trajectory_with_waypoints.png")
+    draw_points(
+        detector, image, all_waypoints, output_path="2_trajectory_with_waypoints.png")
 
     # Convert to 3D coordinates and save
     plan_data = convert_plan_to_3d(

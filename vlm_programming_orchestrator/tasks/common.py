@@ -9,6 +9,8 @@ import re
 
 import numpy as np
 
+from ..skills.base import CODE_GENERATION, PLANNING, skill
+
 
 def load_prompt_template(path, **fmt) -> str:
     """Read a prompt template `.txt` file and fill in its `{placeholders}`.
@@ -21,6 +23,11 @@ def load_prompt_template(path, **fmt) -> str:
     return template.format(**fmt)
 
 
+@skill(
+    category=CODE_GENERATION,
+    params={"text": ("string", "LLM reply that may wrap the program in markdown fences")},
+    outputs={"code": ("string", "Program without fences")},
+)
 def extract_code_block(text):
     """Strip ```rapid / ``` fences from an LLM response. Returns the raw code."""
     if not text:
@@ -44,6 +51,18 @@ def extract_code_block(text):
     return body.strip()
 
 
+@skill(
+    category=PLANNING,
+    params={
+        "detections": ("array", "Detections {point: [y, x], label}; depth is appended in place"),
+        "depth_image": ("object", "Depth image in mm (numpy array)"),
+        "image_size": ("array", "Image size as [width, height]"),
+        "hardcoded": ("boolean", "Use hardcoded_depth_mm instead of sampling the depth image"),
+        "hardcoded_depth_mm": ("number", "Fixed depth [mm] used when hardcoded is true"),
+        "depth_mm_offset_from_object": ("number", "Stand-off subtracted from each depth [mm]"),
+    },
+    outputs={"detections": ("array", "Detections with points [y, x, depth_mm]")},
+)
 def add_depth_to_detections(detections, depth_image, image_size, hardcoded=False, hardcoded_depth_mm=990, depth_mm_offset_from_object=0):
     """Add a depth value (mm) to each detection's `point` list, in place.
 
@@ -101,6 +120,18 @@ def deproject_normalized_point(y_norm, x_norm, depth_m, intrinsics):
     return [x, y, depth_m]
 
 
+@skill(
+    category=PLANNING,
+    resources=("detector",),
+    params={
+        "plan_pixel": ("array", "Plan steps whose trajectory points are [y, x, depth_mm]"),
+        "image_size": ("array", "Image size as [width, height]"),
+        "depth_frame": ("object", "Camera depth frame, or null"),
+        "depth_intrinsic": ("object", "Depth camera intrinsics, or null"),
+        "intrinsics": ("object", "Color intrinsics {width, height, fx, fy, ppx, ppy} for pinhole deprojection"),
+    },
+    outputs={"plan_data": ("array", "Plan steps with [x, y, z] camera-frame points in meters")},
+)
 def convert_plan_to_3d(detector, plan_pixel, image_size, depth_frame, depth_intrinsic, intrinsics=None):
     """Convert a `step -> trajectory -> waypoint` plan from pixel to 3D camera coordinates.
 

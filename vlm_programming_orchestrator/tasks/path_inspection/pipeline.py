@@ -11,17 +11,22 @@ import json
 import logging
 import os
 
-import numpy as np
 import yaml
-from PIL import Image
 
+from ...skills.base import PATH_INSPECTION, PERCEPTION, skill
+from ...skills.perception import capture_image, draw_points
 from ...vision.registry import get_detector_backend
 from ..common import add_depth_to_detections, convert_plan_to_3d, load_prompt_template
 
 _PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 _CALIB_FILE = os.path.join(os.path.dirname(__file__), "T_base_cam.json")
+_STANDOFF_MM = 300
 _DEFAULT_TARGET_OBJECT = "bike frame (not wheels, handlebars, or seat)"
 logger = logging.getLogger("orchestrator.path_inspection")
+
+_IMAGE = ("object", "RGB image (PIL.Image)")
+_WAYPOINTS = ("array", "Waypoints {point: [y, x], label} on the 0-1000 grid")
+_CRITERIA = ("string", "Detection prompt describing what to inspect")
 
 
 class WaypointVerificationError(RuntimeError):
@@ -59,6 +64,55 @@ def _validate_waypoints(waypoints):
             raise ValueError(f"Waypoint {index} must have a nonempty string label")
 
 
+@skill(
+    category=PERCEPTION,
+    use_cases=(PATH_INSPECTION,),
+    resources=("detector",),
+    params={
+        "image": _IMAGE,
+        "detect_prompt": _CRITERIA,
+        "feedback": ("string", "Review of a previously rejected ordered path, empty on first try"),
+        "rejected_overlay": ("object", "Image of the rejected ordered path, sent as context"),
+        "save_path": ("string", "File name for the raw VLM response"),
+    },
+    outputs={"waypoints": _WAYPOINTS},
+)
+def detect_inspection_waypoints(
+    detector, image, detect_prompt, feedback="", rejected_overlay=None,
+    save_path="1_inspection_path_initial.yaml",
+):
+    """Asks the VLM for inspection waypoints, regenerating from feedback after a rejected path."""
+    generation_prompt = detect_prompt
+    image_kwargs = {}
+    if feedback:
+        generation_prompt += (
+            "\n\nThe previous ordered path was NOT approved. Image 2 shows that "
+            "rejected path; it is context, not structural evidence.\n"
+            f"{feedback}\n"
+            "Return to waypoint generation using the original image and criteria. "
+            "Pay attention to the identified points and moves; correct misplaced "
+            "points and add missing bend or junction points where needed to stay "
+            "on visible structure. Regenerate the COMPLETE waypoint list in the "
+            "original detection schema, not an order or a review mapping. "
+            "It will be independently reviewed and reordered.")
+        image_kwargs["additional_images"] = [rejected_overlay]
+    return detector.detect_objects(
+        image, generation_prompt, save_path=save_path, **image_kwargs)
+
+
+@skill(
+    category=PERCEPTION,
+    use_cases=(PATH_INSPECTION,),
+    resources=("detector",),
+    params={
+        "image": _IMAGE,
+        "waypoints": _WAYPOINTS,
+        "detect_prompt": _CRITERIA,
+        "max_attempts": ("integer", "Maximum VLM review calls"),
+        "artifact_prefix": ("string", "File name prefix for review artifacts"),
+    },
+    outputs={"waypoints": ("array", "Waypoints accepted by the VLM reviewer")},
+)
 def verify_inspection_waypoints(
     detector, image, waypoints, detect_prompt, max_attempts=3,
     *, artifact_prefix="1_inspection_path",
@@ -124,6 +178,18 @@ def verify_inspection_waypoints(
         f"attempt(s). Last feedback: {feedback}")
 
 
+@skill(
+    category=PERCEPTION,
+    use_cases=(PATH_INSPECTION,),
+    resources=("detector",),
+    params={
+        "image": _IMAGE,
+        "waypoints": ("array", "Verified waypoints {point: [y, x], label}"),
+        "detect_prompt": _CRITERIA,
+        "artifact_prefix": ("string", "File name prefix for the ordering artifact"),
+    },
+    outputs={"waypoints": ("array", "Waypoints in visiting order; may repeat junctions")},
+)
 def order_inspection_waypoints(
     detector, image, waypoints, detect_prompt,
     *, artifact_prefix="1_inspection_path",
@@ -201,6 +267,22 @@ def order_inspection_waypoints(
     return [deepcopy(waypoints[point_id - 1]) for point_id in order]
 
 
+@skill(
+    category=PERCEPTION,
+    use_cases=(PATH_INSPECTION,),
+    resources=("detector",),
+    params={
+        "image": _IMAGE,
+        "waypoints": ("array", "Ordered waypoints {point: [y, x], label}"),
+        "detect_prompt": _CRITERIA,
+        "cycle": ("integer", "Generation cycle number, used in artifact names"),
+    },
+    outputs={
+        "accepted": ("boolean", "Whether every move stays on the object"),
+        "feedback": ("string", "Review text to feed back into waypoint regeneration"),
+        "overlay": ("object", "Image of the ordered path that was reviewed"),
+    },
+)
 def verify_ordered_inspection_path(
     detector, image, waypoints, detect_prompt, cycle=1,
 ):
@@ -311,17 +393,9 @@ def plan_inspection_path(
         model_id=vlm_model,
         use_realsense=image_path is None,
     )
-    if image_path:
-        image = Image.open(image_path).convert("RGB")
-        depth_frame = None
-        depth_intrinsic = None
-    else:
-        image, depth_frame, depth_intrinsic = detector.capture_realsense_image(
-            "0_raw_realsense_capture.png")
+    image, depth_frame, depth_intrinsic, depth_image = capture_image(
+        detector, image_path=image_path)
     image_size = image.size
-    depth_image = (
-        np.asanyarray(depth_frame.get_data()) if depth_frame is not None else None
-    )
 
     prompt_path = vlm_prompt_file or os.path.join(
         _PROMPTS_DIR, "vlm_detect_path.txt")
@@ -333,25 +407,12 @@ def plan_inspection_path(
     for cycle in range(1, vlm_verification_max_attempts + 1):
         artifact_prefix = (
             "1_inspection_path" if cycle == 1 else f"1_inspection_path_cycle_{cycle}")
-        generation_prompt = detect_prompt
-        image_kwargs = {}
-        if feedback:
-            generation_prompt += (
-                "\n\nThe previous ordered path was NOT approved. Image 2 shows that "
-                "rejected path; it is context, not structural evidence.\n"
-                f"{feedback}\n"
-                "Return to waypoint generation using the original image and criteria. "
-                "Pay attention to the identified points and moves; correct misplaced "
-                "points and add missing bend or junction points where needed to stay "
-                "on visible structure. Regenerate the COMPLETE waypoint list in the "
-                "original detection schema, not an order or a review mapping. "
-                "It will be independently reviewed and reordered.")
-            image_kwargs["additional_images"] = [rejected_overlay]
         logger.info("Generating inspection waypoints: cycle %s/%s",
                     cycle, vlm_verification_max_attempts)
-        waypoints_pixel = detector.detect_objects(
-            image, generation_prompt, save_path=f"{artifact_prefix}_initial.yaml",
-            **image_kwargs)
+        waypoints_pixel = detect_inspection_waypoints(
+            detector, image, detect_prompt, feedback=feedback,
+            rejected_overlay=rejected_overlay,
+            save_path=f"{artifact_prefix}_initial.yaml")
         if not waypoints_pixel:
             if cycle == 1:
                 print(f"Warning: could not detect any waypoints for {target_object}")
@@ -374,8 +435,8 @@ def plan_inspection_path(
             f"Inspection arrow path was not accepted after {vlm_verification_max_attempts} "
             f"generation cycle(s). Last feedback: {feedback}")
 
-    detector.draw_points_on_image(
-        image, waypoints_pixel, output_path="1_inspection_path.png",
+    draw_points(
+        detector, image, waypoints_pixel, output_path="1_inspection_path.png",
         show_order=True)
     os.makedirs("VLM_output", exist_ok=True)
     with open("VLM_output/1_inspection_path_pixel.yaml", "w", encoding="utf-8") as output:
@@ -383,7 +444,7 @@ def plan_inspection_path(
 
     add_depth_to_detections(
         waypoints_pixel, depth_image, image_size,
-        hardcoded=False, depth_mm_offset_from_object=300)
+        hardcoded=False, depth_mm_offset_from_object=_STANDOFF_MM)
 
     # Wrap as a single "step" so it reuses the generic step/trajectory/waypoint
     # schema shared with other tasks (see tasks/common.py::convert_plan_to_3d).
