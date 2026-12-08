@@ -108,7 +108,7 @@ def main():
     # Build the single unified config. Robot-specific defaults are selected
     # during construction so UR does not inherit ABB generation settings.
     config = Config(robot_type=args.robot_type or "ABB")
-    if args.no_robotstudio:
+    if args.no_simulation:
         config.use_simulation_validation = False
     if args.no_human_review:
         config.require_human_review = False
