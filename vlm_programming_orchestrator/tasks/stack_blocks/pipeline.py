@@ -84,11 +84,11 @@ def plan_stacking_trajectory(
 
     # Add depth values to detections
     # Using hardcoded depth for blocks to avoid issues with missing depth data
-    add_depth_to_detections(blocks, depth_image, image_size, hardcoded=True)
+    add_depth_to_detections(blocks, depth_image, image_size, hardcoded=True, hardcoded_depth_mm=570)
     if target_location:
         # Using hardcoded depth for target to ensure it's included in the plan even if depth data is missing
         add_depth_to_detections(
-            [target_location], depth_image, image_size, hardcoded=True)
+            [target_location], depth_image, image_size, hardcoded=True, hardcoded_depth_mm=570)
     print("\n")
 
     # Combine and save all detected objects
