@@ -62,7 +62,7 @@ class Config:
 
     # ----- File paths -----
     local_output_dir: Path = Path("./generated_modules")
-    ftp_shared_dir: Path = Path("Z:\\programs")#Path("C:\\Users\\Renee\\Documents\\AIMatters\\FTP_RobotPrograms")
+    ftp_shared_dir: Path = Path("C:\\Users\\sem\\Documents\\AIMatters\\FTP_RobotPrograms")#Path("Z:\\programs")
     module_filename: str = "generated_task.mod"
 
     vlm_output_dir: Path = Path("VLM_output")
@@ -131,7 +131,7 @@ class Config:
     # like "DISPLAY3" or just "3" both work. None falls back to the
     # VLM_GUI_DISPLAY env var, then the primary monitor.
 
-    display_name: Optional[str] = "DISPLAY1"
+    display_name: Optional[str] = "DISPLAY2"
 
 
     # ----- Continuous loop -----
