@@ -54,7 +54,7 @@ def main():
                         help="Reuse saved GUI config instead of opening the GUI (first cycle only).")
     parser.add_argument("--once", action="store_true",
                         help="Run a single cycle instead of looping.")
-    parser.add_argument("--no-robotstudio", action="store_true",
+    parser.add_argument("--no-simulation", action="store_true",
                         help="Skip validation and simulation for the selected robot backend.")
     parser.add_argument("--no-human-review", action="store_true",
                         help="Skip the human review step.")
