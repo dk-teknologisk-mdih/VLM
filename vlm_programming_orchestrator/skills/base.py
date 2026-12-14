@@ -11,7 +11,7 @@ A skill returns its single output directly, or a tuple in `outputs` order.
 
 import importlib
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 DEFAULT_AUTHOR = "DTI"
@@ -69,6 +69,8 @@ class SkillSpec:
     resources: tuple[str, ...]
     example_use_case: str
     author: str
+    # Field name -> ROS converter key (see `ros2.interfaces.CONVERTERS`); others follow the JSON type.
+    ros_types: dict[str, str] = field(default_factory=dict)
 
     def __call__(self, *args, **kwargs):
         return self.func(*args, **kwargs)
@@ -125,8 +127,13 @@ def skill(
     resources: tuple[str, ...] = (),
     example: str | None = None,
     author: str = DEFAULT_AUTHOR,
+    ros_types: dict[str, str] | None = None,
 ):
-    """Register a function as a skill. `params`/`outputs` map name -> (json_type, description)."""
+    """Register a function as a skill. `params`/`outputs` map name -> (json_type, description).
+
+    `ros_types` maps param/output names whose values are not JSON (images,
+    intrinsics, camera handles) to a ROS2 converter key.
+    """
 
     def decorator(func: Callable) -> Callable:
         signature_names = [
@@ -139,6 +146,10 @@ def skill(
                 f"@skill params/resources for {func.__qualname__} do not match its "
                 f"signature: params={sorted(params)}, resources={sorted(resources)}, "
                 f"signature={signature_names}")
+        unknown = set(ros_types or ()) - set(params) - set(outputs)
+        if unknown:
+            raise TypeError(
+                f"@skill ros_types for {func.__qualname__} name unknown fields: {sorted(unknown)}")
 
         name = _camel_case(func.__name__)
         if name in _REGISTRY and _REGISTRY[name].func is not func:
@@ -166,6 +177,7 @@ def skill(
             resources=tuple(resources),
             example_use_case=example_text,
             author=author,
+            ros_types=dict(ros_types or {}),
         )
         return func
 

@@ -1,0 +1,28 @@
+renee_skill_hub:
+
+  motor_pose_ids: {
+    type: string_array,
+    default_value: ['grasp','release','unscrew_top'],
+    description: "Poses of the motor in the cell in Fanuc robot frame",
+  }
+
+  motor_poses: {
+    type: double_array,
+    default_value: [1.014, 0.687, 1.104, -1.18928, -1.55151, -1.96622,
+                    1.014, 0.687, 1.104, -1.18928, -1.55151, -1.96622,
+                    1.025, -0.650, 1.165, -1.5708, 0.0, -1.5708],
+    description: "Poses of the motor in the cell in Fanuc robot frame",
+  }
+
+  bolt_pose_ids: {
+    type: string_array,
+    default_value: ['bolt_1','bolt_2'],
+    description: "Poses of the bolts in UR16e robot frame",
+  }
+
+  bolt_poses: {
+    type: double_array,
+    default_value: [0.650, 0.0, 0.500, 0.0, 3.1416, 0.0,
+                    0.650, 0.100, 0.500, 0.0, 3.1416, 0.0],
+    description: "Poses of the bolts in UR16e robot frame",
+  }

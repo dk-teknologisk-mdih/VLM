@@ -62,6 +62,7 @@ def extract_code_block(text):
         "depth_mm_offset_from_object": ("number", "Stand-off subtracted from each depth [mm]"),
     },
     outputs={"detections": ("array", "Detections with points [y, x, depth_mm]")},
+    ros_types={"depth_image": "depth_image"},
 )
 def add_depth_to_detections(detections, depth_image, image_size, hardcoded=False, hardcoded_depth_mm=990, depth_mm_offset_from_object=0):
     """Add a depth value (mm) to each detection's `point` list, in place.
@@ -131,6 +132,11 @@ def deproject_normalized_point(y_norm, x_norm, depth_m, intrinsics):
         "intrinsics": ("object", "Color intrinsics {width, height, fx, fy, ppx, ppy} for pinhole deprojection"),
     },
     outputs={"plan_data": ("array", "Plan steps with [x, y, z] camera-frame points in meters")},
+    ros_types={
+        "depth_frame": "local",
+        "depth_intrinsic": "rs_intrinsics",
+        "intrinsics": "intrinsics_dict",
+    },
 )
 def convert_plan_to_3d(detector, plan_pixel, image_size, depth_frame, depth_intrinsic, intrinsics=None):
     """Convert a `step -> trajectory -> waypoint` plan from pixel to 3D camera coordinates.

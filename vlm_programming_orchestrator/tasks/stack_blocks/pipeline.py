@@ -22,6 +22,7 @@ from .utils import print_summary, save_detections, save_plan
         "stack_order": ("array", "Bottom-to-top order of block colours"),
     },
     outputs={"plan_pixel": ("array", "Plan steps with pick/place trajectories on the 0-1000 grid")},
+    ros_types={"image": "image"},
 )
 def plan_stacking_waypoints(detector, image, blocks, target_location, object_to_stack,
                             where_to_stack, stack_order=None):

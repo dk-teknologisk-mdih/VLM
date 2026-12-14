@@ -1,0 +1,20 @@
+# Request
+string id # Identifier for traceability
+float64 timeout # In seconds
+string motor_id
+---
+# Result
+string id
+
+bool success
+string message
+float64 elapsed_time # In seconds
+
+int16 error_code
+string error_message
+---
+# Feedback
+string id
+string message
+float64 elapsed_time # In seconds
+float64 completed_percentage
