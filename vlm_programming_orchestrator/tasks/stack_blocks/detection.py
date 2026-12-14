@@ -18,6 +18,7 @@ _IMAGE = ("object", "RGB image (PIL.Image)")
         "object_to_stack": ("string", "Object name, or list of names, to detect, e.g. red block"),
     },
     outputs={"blocks": ("array", "Detected blocks {point: [y, x], label} on the 0-1000 grid")},
+    ros_types={"image": "image"},
 )
 def detect_blocks(detector, image, object_to_stack):
     """Detect all blocks to stack in the image.
@@ -52,6 +53,7 @@ def detect_blocks(detector, image, object_to_stack):
         "where_to_stack": ("string", "Description of the target location"),
     },
     outputs={"target_location": ("object", "Target {point: [y, x], label}, or null if not found")},
+    ros_types={"image": "image"},
 )
 def detect_target_location(detector, image, where_to_stack):
     """Detect the target stacking location in the image.

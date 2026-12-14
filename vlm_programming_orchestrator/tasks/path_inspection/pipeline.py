@@ -76,6 +76,7 @@ def _validate_waypoints(waypoints):
         "save_path": ("string", "File name for the raw VLM response"),
     },
     outputs={"waypoints": _WAYPOINTS},
+    ros_types={"image": "image", "rejected_overlay": "image"},
 )
 def detect_inspection_waypoints(
     detector, image, detect_prompt, feedback="", rejected_overlay=None,
@@ -112,6 +113,7 @@ def detect_inspection_waypoints(
         "artifact_prefix": ("string", "File name prefix for review artifacts"),
     },
     outputs={"waypoints": ("array", "Waypoints accepted by the VLM reviewer")},
+    ros_types={"image": "image"},
 )
 def verify_inspection_waypoints(
     detector, image, waypoints, detect_prompt, max_attempts=3,
@@ -189,6 +191,7 @@ def verify_inspection_waypoints(
         "artifact_prefix": ("string", "File name prefix for the ordering artifact"),
     },
     outputs={"waypoints": ("array", "Waypoints in visiting order; may repeat junctions")},
+    ros_types={"image": "image"},
 )
 def order_inspection_waypoints(
     detector, image, waypoints, detect_prompt,
@@ -282,6 +285,7 @@ def order_inspection_waypoints(
         "feedback": ("string", "Review text to feed back into waypoint regeneration"),
         "overlay": ("object", "Image of the ordered path that was reviewed"),
     },
+    ros_types={"image": "image", "overlay": "image"},
 )
 def verify_ordered_inspection_path(
     detector, image, waypoints, detect_prompt, cycle=1,

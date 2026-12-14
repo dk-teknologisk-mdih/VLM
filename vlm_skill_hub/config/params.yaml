@@ -1,0 +1,10 @@
+vlm_skill_hub:
+  ros__parameters:
+    robot_type: "ABB"                   # ABB or UR
+    task_type: "stack_blocks"           # stack_blocks or path_inspection
+    llm_backend: "claude_proxy"
+    vision_backend: "gemini_realsense"
+    robot_ip: ""                        # empty = Config default
+    ftp_dir: ""                         # robot program share; required for TransferModule on Linux
+    use_realsense: true                 # false when skills load images from file
+    use_simulation_validation: true

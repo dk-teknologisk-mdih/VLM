@@ -38,7 +38,7 @@ def connect_robot(executor):
     params={"module_filename": ("string", "Module file name in the robot's shared folder")},
     outputs={
         "ok": ("boolean", "Whether the robot loaded the module"),
-        "message": ("string", "Robot reply, e.g. SYNTAX_ERROR or LINK_ERROR on failure"),
+        "reply": ("string", "Robot reply, e.g. SYNTAX_ERROR or LINK_ERROR on failure"),
     },
 )
 def load_module_on_robot(executor, module_filename):
@@ -52,7 +52,7 @@ def load_module_on_robot(executor, module_filename):
     params={},
     outputs={
         "ok": ("boolean", "Whether the program ran to completion"),
-        "message": ("string", "Robot reply"),
+        "reply": ("string", "Robot reply"),
     },
 )
 def start_execution(executor):

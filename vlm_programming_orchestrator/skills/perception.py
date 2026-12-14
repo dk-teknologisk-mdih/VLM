@@ -21,6 +21,12 @@ _IMAGE = ("object", "RGB image (PIL.Image)")
         "depth_intrinsic": ("object", "Depth camera intrinsics, or null when loaded from file"),
         "depth_image": ("object", "Depth image in mm (numpy array), or null when loaded from file"),
     },
+    ros_types={
+        "image": "image",
+        "depth_frame": "local",
+        "depth_intrinsic": "rs_intrinsics",
+        "depth_image": "depth_image",
+    },
 )
 def capture_image(detector, image_path=None, save_path="0_raw_realsense_capture.png"):
     """Captures an aligned RGB-D frame from the camera, or loads an RGB image from file."""
@@ -45,6 +51,7 @@ def capture_image(detector, image_path=None, save_path="0_raw_realsense_capture.
     outputs={
         "response": ("object", "Parsed YAML response, typically a list of {point: [y, x], label}"),
     },
+    ros_types={"image": "image", "additional_images": "image_list"},
 )
 def detect_objects(detector, image, prompt, save_path=None, additional_images=None):
     """Queries the VLM with an image and prompt and returns its parsed response."""
@@ -62,6 +69,7 @@ def detect_objects(detector, image, prompt, save_path=None, additional_images=No
         "show_order": ("boolean", "Draw numbered arrows between consecutive points"),
     },
     outputs={"overlay": ("object", "Annotated copy of the image")},
+    ros_types={"image": "image", "overlay": "image"},
 )
 def draw_points(detector, image, points, output_path=None, show_order=False):
     """Draws labelled points (optionally as an ordered path) on a copy of the image."""
