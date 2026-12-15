@@ -3,7 +3,7 @@ VLM_output/
 VLM_input/
 LLM_output/
 LLM_input/
-.venv/
+.venv*/
 __pycache__/
 ABB_gripper_camera_calib/
 *.png
@@ -13,3 +13,6 @@ ABB_gripper_camera_calib/
 .env
 orchestrator.log
 generated_modules/
+build/
+install/
+log/
