@@ -51,13 +51,19 @@ class GeminiRoboticsDetector:
         self.exposure_time = exposure
         self.contrast = contrast
         self.brightness_target = brightness_target
-        if use_realsense:
-            self.pipeline, self.config, self.align = self.init_realsense(
-                aligned=True)
-        else:
-            self.pipeline = None
-            self.config = None
-            self.align = None
+        self.use_realsense = use_realsense
+        # Started on first capture, so runs that load images from file need no camera.
+        self.pipeline = None
+        self.config = None
+        self.align = None
+
+    def _ensure_camera(self):
+        if self.pipeline is not None:
+            return
+        if not self.use_realsense:
+            raise RuntimeError(
+                "RealSense camera is disabled (use_realsense=False); pass an image path instead")
+        self.pipeline, self.config, self.align = self.init_realsense(aligned=True)
 
     def init_realsense(self, aligned=True, resolution=(1280, 720)):
         """Initialize RealSense camera pipeline."""
@@ -97,6 +103,7 @@ class GeminiRoboticsDetector:
 
     def aligned_frames_and_images(self):
         """Get aligned color and depth frames."""
+        self._ensure_camera()
         frames = self.pipeline.wait_for_frames(5000)
         aligned_frames = self.align.process(frames) # type: ignore
         depth_frame = aligned_frames.get_depth_frame()
@@ -132,6 +139,7 @@ class GeminiRoboticsDetector:
             max_iter (int): Maximum adjustment iterations.
             flush_frames (int): Frames to discard after each exposure change.
         """
+        self._ensure_camera()
         sensor = self.pipeline.get_active_profile(
         ).get_device().query_sensors()[1]
 
@@ -335,6 +343,9 @@ class GeminiRoboticsDetector:
         Returns:
             list or dict: Parsed response data
         """
+        if not self.api_key:
+            raise RuntimeError(
+                "API_KEY is not set; export it (or add it to .env) before starting the process")
         image_parts = []
         for source_image in [img, *(additional_images or [])]:
             image_base64, mime_type, _pil_img = self._load_image_as_base64(source_image)
@@ -372,23 +383,19 @@ class GeminiRoboticsDetector:
                 timeout=120,   # 2 minute timeout for large images
             )
         except requests.exceptions.RequestException as e:
-            print(f"Request failed: {e}")
-            return []
+            raise RuntimeError(f"VLM request to {url} failed: {e}") from e
 
-        # Check for errors
         if response.status_code != 200:
-            print(f"Error: Status code {response.status_code}")
-            print(f"Response: {response.text}")
-            return []
+            raise RuntimeError(
+                f"VLM request failed with status {response.status_code}: "
+                f"{response.text[:500]}")
 
-        # Parse response
         try:
             result = response.json()
             text = result["candidates"][0]["content"]["parts"][0]["text"]
         except (KeyError, IndexError, json.JSONDecodeError) as e:
-            print(f"Error extracting text from response: {e}")
-            print(f"Full response: {response.text[:500]}")
-            return []
+            raise RuntimeError(
+                f"Unexpected VLM response ({e}): {response.text[:500]}") from e
 
         # Parse YAML from response
         yaml_output = self.parse_yaml(text)
