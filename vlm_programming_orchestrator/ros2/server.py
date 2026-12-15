@@ -231,8 +231,11 @@ class VlmSkillHub(LifecycleNode):
             finally:
                 with self._state_lock:
                     self._running.discard(goal_key)
-        log = self.get_logger().info if success else self.get_logger().error
-        log(message if success else f"{message}: {error_message}")
+        # rclpy fixes the severity per call site, so info and error need separate lines.
+        if success:
+            self.get_logger().info(message)
+        else:
+            self.get_logger().error(f"{message}: {error_message}")
         # Like the C++ hub, failures are reported through `success`/`error_code`, not abort().
         goal_handle.succeed()
         return self._fill_result(result, goal, success, message, error_code, error_message, start_time)
