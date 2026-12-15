@@ -1,7 +1,7 @@
 vlm_skill_hub:
   ros__parameters:
-    robot_type: "ABB"                   # ABB or UR
-    task_type: "stack_blocks"           # stack_blocks or path_inspection
+    robot_type: "UR"                   # ABB or UR
+    task_type: "path_inspection"           # stack_blocks or path_inspection
     llm_backend: "claude_proxy"
     vision_backend: "gemini_realsense"
     robot_ip: ""                        # empty = Config default
